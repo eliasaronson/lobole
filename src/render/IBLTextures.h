@@ -29,7 +29,7 @@ public:
   VkImageView PrefilterView() const { return m_prefilter.view; }
   VkImageView BrdfLutView() const { return m_brdf.view; }
   // What the still draws environment directions from: {uint width, height}
-  // and an IBLPrecompute::EnvTexel per texel (EnvTable in still.glsl).
+  // and IBLPrecompute::EnvTable's entries (EnvTable in still.glsl).
   VkBuffer EnvTable() const { return m_envTable; }
   VkSampler EnvSampler() const { return m_envSampler; }
   VkSampler LutSampler() const { return m_lutSampler; }

@@ -21,6 +21,7 @@ static_assert(STBI_MAX_DIMENSIONS == kMaxImageSide);
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <numeric>
 #include <thread>
 
 namespace {
@@ -360,20 +361,22 @@ void IBLPrecompute::Precompute(const std::string& cachePath) {
 
 // ---- drawing directions from an environment --------------------------------
 
-std::vector<IBLPrecompute::EnvTexel>
-IBLPrecompute::BuildEnvTable(const Image& env) {
+IBLPrecompute::EnvTable IBLPrecompute::BuildEnvTable(const Image& env) {
   const int w = env.width, h = env.height;
-  const size_t n = static_cast<size_t>(w) * h;
-  std::vector<EnvTexel> table(n);
+  EnvTable out;
+  out.width = std::min(w, kEnvTableWidth);
+  out.height = std::min(h, kEnvTableWidth / 2);
+  const size_t cw = out.width, ch = out.height, n = cw * ch;
+  out.entries.resize(ch + n);
   if (n == 0)
-    return table;
+    return out;
   const auto lumaAt = [&](int x, int y) {
     x = (x + w) % w;
     y = std::clamp(y, 0, h - 1);
     const glm::vec4& c = env.pixels[static_cast<size_t>(y) * w + x];
     return std::max(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0.0);
   };
-  std::vector<double> weight(n);
+  std::vector<double> texel(static_cast<size_t>(w) * h);
   ParallelRows(h, [&](int y) {
     const double sinT = std::sin(kPI * (y + 0.5) / h);
     for (int x = 0; x < w; x++) {
@@ -381,41 +384,50 @@ IBLPrecompute::BuildEnvTable(const Image& env) {
       for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++)
           l += (dx == 0 ? 2 : 1) * (dy == 0 ? 2 : 1) * lumaAt(x + dx, y + dy);
-      weight[static_cast<size_t>(y) * w + x] = l / 16.0 * sinT;
+      texel[static_cast<size_t>(y) * w + x] = l / 16.0 * sinT;
     }
   });
-  double sum = 0.0;
-  for (double v : weight)
-    sum += v;
+  std::vector<double> weight(n, 0.0);
+  for (size_t y = 0; y < static_cast<size_t>(h); y++)
+    for (size_t x = 0; x < static_cast<size_t>(w); x++)
+      weight[y * ch / h * cw + x * cw / w] += texel[y * w + x];
+  double sum = std::accumulate(weight.begin(), weight.end(), 0.0);
   if (!(sum > 0.0)) {
-    for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++)
-        weight[static_cast<size_t>(y) * w + x] = std::sin(kPI * (y + 0.5) / h);
-    sum = 0.0;
-    for (double v : weight)
-      sum += v;
+    for (size_t i = 0; i < n; i++)
+      weight[i] = std::sin(kPI * (static_cast<double>(i / cw) + 0.5) /
+                           static_cast<double>(ch));
+    sum = std::accumulate(weight.begin(), weight.end(), 0.0);
   }
-  // Vose: texels short of an even share are topped up from ones with more.
-  std::vector<uint32_t> small, large;
-  std::vector<double> share(n);
-  for (size_t i = 0; i < n; i++) {
-    share[i] = weight[i] * static_cast<double>(n) / sum;
-    table[i].density = static_cast<float>(share[i]);
-    table[i].alias = static_cast<uint32_t>(i);
-    (share[i] < 1.0 ? small : large).push_back(static_cast<uint32_t>(i));
-  }
-  while (!small.empty() && !large.empty()) {
-    const uint32_t s = small.back(), l = large.back();
-    small.pop_back();
-    table[s].keep = static_cast<float>(share[s]);
-    table[s].alias = l;
-    share[l] -= 1.0 - share[s];
-    if (share[l] < 1.0) {
-      large.pop_back();
-      small.push_back(l);
+  // Where each entry of a run of them says to start looking.
+  const auto index = [](EnvEntry* run, size_t count) {
+    size_t at = 0;
+    for (size_t k = 0; k < count; k++) {
+      const float share = static_cast<float>(k) / static_cast<float>(count);
+      while (at + 1 < count && run[at].upTo <= share)
+        at++;
+      run[k].from = static_cast<uint32_t>(at);
     }
+  };
+  double above = 0.0;
+  for (size_t y = 0; y < ch; y++) {
+    const double* row = &weight[y * cw];
+    EnvEntry* cells = &out.entries[ch + y * cw];
+    const double light = std::accumulate(row, row + cw, 0.0);
+    double left = 0.0;
+    for (size_t x = 0; x < cw; x++) {
+      left += row[x];
+      cells[x].upTo = static_cast<float>(light > 0.0 ? left / light : 1.0);
+      cells[x].density =
+          static_cast<float>(row[x] * static_cast<double>(n) / sum);
+    }
+    cells[cw - 1].upTo = 1.0f;
+    index(cells, cw);
+    above += light;
+    out.entries[y].upTo = static_cast<float>(above / sum);
   }
-  return table; // what is left over is an even share, kept
+  out.entries[ch - 1].upTo = 1.0f;
+  index(out.entries.data(), ch);
+  return out;
 }
 
 // ---- procedural sky --------------------------------------------------------

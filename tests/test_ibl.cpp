@@ -138,36 +138,54 @@ TEST_CASE("Procedural sky: gradient, ground, sun, and it lights", "[ibl]") {
 
 // What the still draws environment directions from
 // (docs/rendering/still-render.md#light-between-surfaces): the table draws
-// each texel as often as its `density` says, and the density follows the
+// each cell as often as its `density` says, and the density follows the
 // light and the solid angle.
-TEST_CASE("Environment table: draws a texel as often as it says", "[ibl]") {
+TEST_CASE("Environment table: draws a cell as often as it says", "[ibl]") {
   IBLPrecompute::Image env;
   env.width = 16;
   env.height = 8;
   env.pixels.assign(16 * 8, glm::vec4(0.1f, 0.1f, 0.1f, 1.0f));
   env.pixels[2 * 16 + 5] = glm::vec4(40.0f, 40.0f, 40.0f, 1.0f); // a lamp
   const auto table = IBLPrecompute::BuildEnvTable(env);
-  REQUIRE(table.size() == env.pixels.size());
+  REQUIRE(table.width == 16);
+  REQUIRE(table.height == 8);
+  REQUIRE(table.entries.size() == 8 + 16 * 8);
 
-  // How often a texel comes out, summed over the even first pick.
-  std::vector<double> drawn(table.size(), 0.0);
-  for (size_t i = 0; i < table.size(); i++) {
-    REQUIRE(table[i].keep >= 0.0f);
-    REQUIRE(table[i].keep <= 1.0f);
-    REQUIRE(table[i].alias < table.size());
-    drawn[i] += table[i].keep;
-    drawn[table[i].alias] += 1.0 - table[i].keep;
+  // How often a cell comes out: its row's share of the map, times its own
+  // of the row.
+  double total = 0.0, above = 0.0;
+  for (int y = 0; y < 8; y++) {
+    const double row = table.entries[y].upTo - above;
+    REQUIRE(row >= 0.0);
+    above = table.entries[y].upTo;
+    double before = 0.0;
+    for (int x = 0; x < 16; x++) {
+      const auto& cell = table.entries[8 + y * 16 + x];
+      REQUIRE(cell.upTo >= before);
+      CHECK(row * (cell.upTo - before) * 16 * 8 ==
+            Catch::Approx(cell.density).margin(1e-4));
+      before = cell.upTo;
+      total += cell.density;
+    }
+    CHECK(before == 1.0);
+    // Where a draw in this row starts looking: never past what it seeks,
+    // and at it wherever the number is that entry's own.
+    const auto* cells = &table.entries[8 + y * 16];
+    for (int k = 0; k < 16; k++) {
+      int first = 0;
+      while (first < 15 && cells[first].upTo <= k / 16.0f)
+        first++;
+      CHECK(cells[k].from == static_cast<uint32_t>(first));
+    }
   }
-  double total = 0.0;
-  for (size_t i = 0; i < table.size(); i++) {
-    CHECK(drawn[i] == Catch::Approx(table[i].density).margin(1e-4));
-    total += table[i].density;
-  }
-  CHECK(total == Catch::Approx(double(table.size())).epsilon(1e-4));
+  CHECK(above == 1.0);
+  CHECK(total == Catch::Approx(16.0 * 8.0).epsilon(1e-4));
 
   // The lamp is drawn most, the texels a bilinear read finds its light in
   // are drawn too, and the poles' slivers least.
-  const auto at = [&](int x, int y) { return table[y * 16 + x].density; };
+  const auto at = [&](int x, int y) {
+    return table.entries[8 + y * 16 + x].density;
+  };
   CHECK(at(5, 2) > at(6, 2));
   CHECK(at(6, 2) > 5.0f * at(9, 2));
   CHECK(at(9, 0) < at(9, 4));
@@ -175,6 +193,24 @@ TEST_CASE("Environment table: draws a texel as often as it says", "[ibl]") {
   // A black map: evenly over the sphere, never a division by nothing.
   env.pixels.assign(16 * 8, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
   const auto black = IBLPrecompute::BuildEnvTable(env);
-  CHECK(black[3 * 16].density > black[0].density);
-  CHECK(black[3 * 16].density == Catch::Approx(black[3 * 16 + 7].density));
+  const auto dark = [&](int x, int y) {
+    return black.entries[8 + y * 16 + x].density;
+  };
+  CHECK(dark(0, 3) > dark(0, 0));
+  CHECK(dark(0, 3) == Catch::Approx(dark(7, 3)));
+
+  // A map finer than the table: a small lamp's light is all in its cell.
+  constexpr int kWide = 4 * IBLPrecompute::kEnvTableWidth;
+  env.width = kWide;
+  env.height = kWide / 2;
+  env.pixels.assign(static_cast<size_t>(kWide) * (kWide / 2),
+                    glm::vec4(0.1f, 0.1f, 0.1f, 1.0f));
+  env.pixels[static_cast<size_t>(kWide / 4 + 1) * kWide + 4 * 100 + 1] =
+      glm::vec4(4e4f, 4e4f, 4e4f, 1.0f);
+  const auto fine = IBLPrecompute::BuildEnvTable(env);
+  REQUIRE(fine.width == IBLPrecompute::kEnvTableWidth);
+  const auto cell = [&](int x, int y) {
+    return fine.entries[fine.height + y * fine.width + x].density;
+  };
+  CHECK(cell(100, fine.height / 2) > 1000.0f * cell(101, fine.height / 2));
 }

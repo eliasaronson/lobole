@@ -210,12 +210,13 @@ walls, and puts a red panel's colour on its neighbour. At every opaque surface
 on a path:
 
 - **the key light**, behind a shadow ray jittered over a 2° cone;
-- **the environment**, twice: one direction drawn from the map in proportion to
-  its light (`IBLPrecompute::BuildEnvTable`, an alias table over the
-  full-resolution texels), behind a shadow ray, and the path's own next ray
-  where it finds nothing in its way. The power heuristic weighs the two, so
-  the light is counted once and each kind of surface gets the way that suits
-  it;
+- **the environment**, twice: a direction drawn from the map in proportion to
+  its light (`IBLPrecompute::BuildEnvTable`), behind a shadow ray, and the
+  path's own next ray where it finds nothing in its way. The power heuristic
+  weighs the two, so the light is counted once and each kind of surface gets
+  the way that suits it. The first surface draws eight directions and sends
+  the shadow ray along one, picked by what each would bring
+  ([below](#noise-on-satin-metal));
 - **the next ray**, drawn from the reflectance model (`brdf_sample`), for the
   light other surfaces send.
 
@@ -254,6 +255,36 @@ What follows from the picture this has to be:
 An enclosed place comes out darker than without bounces: a watch movement
 behind its window, a wheel well. Without them the environment lights it as if
 nothing stood round it.
+
+### Noise on satin metal
+
+Satin and brushed metal is the hard case. Its lobe is wide enough to take in a
+lamp and dark wall together, and narrow enough that a direction drawn from the
+whole map seldom falls in it, so neither way of finding the light finds it
+often: a shaded steel watch case was still grainy at 512 samples. It was noise
+and not a pattern: it halved with every four times the samples, at any
+anisotropy, and `bounces: 0` had none because it reads a map blurred
+beforehand. Two things take it down, and both are needed:
+
+- the first surface weighs **eight directions** (`kEnvDraws`) and traces one,
+  which costs reads and no rays;
+- the directions come from the map's **cumulative shares**, not from an alias
+  table. The sampler's numbers are spread evenly over the unit square, and
+  this carries them to directions spread evenly over the light; an alias
+  table's jumps throw that away. With eight draws it is worth a halving of
+  the noise, with one next to nothing.
+
+Noise on the watch's case seen from below, in 8-bit levels (each pixel
+against the mean of the 5x5 round it):
+
+| samples | one draw | eight |
+|---|---|---|
+| 64 | 22 | 7.9 |
+| 512 (default) | 7.0 | 2.0 |
+| 4096 | 1.7 | - |
+
+The lobe itself is sampled as closely as it can be (its visible normals, the
+brushed one's too), so there is nothing to gain there.
 
 ### Without bounces
 
@@ -544,7 +575,9 @@ The still's radiance and G-buffer readbacks use host-cached memory
   bounce, less each time; red walls tint it; outlines and bytes hold still; a
   sectioned cavity is lit as the same half modelled; `bounces` refused out of
   range and in quick mode.
-- `tests/test_ibl.cpp` — the table draws each texel as often as it says.
+- `tests/test_ibl.cpp` — the table draws each cell as often as it says.
+- `tests/render_finish_smoke.py` — a brushed steel cylinder under the studio at
+  64 samples has little noise against the same still at 4096.
 - `tests/render_distance_smoke.py` — a car-sized wall from 20 and 40 m: a
   0.1 mm film covers it, the ground at its foot is darker than open ground in
   both modes, and the open ground of a path still is clean.

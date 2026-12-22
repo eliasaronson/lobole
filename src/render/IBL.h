@@ -50,21 +50,32 @@ public:
   // the model shows (docs/rendering/still-render.md#outdoors).
   static glm::vec3 SkyRadiance(const glm::vec3& d, const glm::vec3& sunToward);
 
-  // A texel of an environment as a thing to DRAW directions from: Vose's
-  // alias table over the map's light, so a draw is two reads whatever the
-  // map's size. A draw picks a texel evenly and keeps it with probability
-  // `keep`, else takes `alias`; `density` is how much likelier than an even
-  // draw a texel is. Uploaded as is: EnvTexel in src/shaders/still.glsl.
-  struct EnvTexel {
-    float keep = 1.0f;
-    uint32_t alias = 0;
+  // An environment as a thing to DRAW directions from: the map in cells, at
+  // most kEnvTableWidth by half that. `entries` is one per row of cells,
+  // whose `upTo` is the share of the map's light in it and the rows above it,
+  // and then the cells row by row: `upTo` the share of the ROW's light in the
+  // cell and those before it, `density` how much likelier than an even draw
+  // it is. A draw finds the row a number falls in and then the cell, which
+  // carries numbers spread evenly over the unit square to directions spread
+  // evenly over the light; an alias table's jumps lose that. `from` is where
+  // to start looking: the k-th of n entries says which is the first past
+  // k / n, a step or two before the one sought. Uploaded as is: EnvEntry in
+  // src/shaders/still.glsl.
+  static constexpr int kEnvTableWidth = 1024;
+  struct EnvEntry {
+    float upTo = 1.0f;
     float density = 0.0f;
+    uint32_t from = 0;
+  };
+  struct EnvTable {
+    int width = 0, height = 0; // in cells
+    std::vector<EnvEntry> entries;
   };
   // The table over `env`, each texel weighed by the luminance the still's
   // bilinear read can find in it (its neighbours' share included, or the rim
   // of a small sun would be bright and never drawn) and by its solid angle.
   // A black map is drawn evenly over the sphere.
-  static std::vector<EnvTexel> BuildEnvTable(const Image& env);
+  static EnvTable BuildEnvTable(const Image& env);
 
   const Image& Environment() const { return m_env; } // full-res source HDR
   const Image& Irradiance() const { return m_irradiance; }

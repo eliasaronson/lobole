@@ -40,6 +40,7 @@ const uint kFlagReflected = 2u; // past a surface: a miss shows the HDRI
 const uint kFlagBlocked = 4u;
 const uint kFlagIndirect = 8u;  // the path has scattered off an opaque surface
 const uint kFlagScattered = 16u; // THIS hit scattered it (glass does not)
+const uint kFlagManyDraws = 64u; // the last surface drew kEnvDraws directions
 const uint kFlagAux = 32u; // the outline launch: the G-buffer, no shading
 
 // Instance masks (RayTracingRenderer.h RTInstanceMask): the ground plane is
@@ -117,11 +118,10 @@ uint owenScramble(uint x, uint seed) {
     return bitfieldReverse(x);
 }
 
-// The path's next two random numbers, each in [0, 1).
-vec2 nextPair(inout RayPayload p) {
-    p.drawn += 1u;
+// The `index`-th point of the choice the path has come to, in [0, 1)^2.
+vec2 pairAt(RayPayload p, uint index) {
     uint key = hashUint(p.seed + 0x9e3779b9u * p.drawn);
-    uint i = owenScramble(pc.sampleIndex, key);
+    uint i = owenScramble(index, key);
     uint x = bitfieldReverse(i), y = x;
     // The second Sobol dimension's matrix (Pascal's triangle, mod 2) in five
     // steps rather than a loop over the index's bits.
@@ -135,7 +135,21 @@ vec2 nextPair(inout RayPayload p) {
     return vec2(x >> 8u, y >> 8u) * (1.0 / 16777216.0);
 }
 
+// The path's next two random numbers, each in [0, 1).
+vec2 nextPair(inout RayPayload p) {
+    p.drawn += 1u;
+    return pairAt(p, pc.sampleIndex);
+}
+
 const float STILL_PI = 3.14159265359;
+
+// How many directions the first surface of a path draws from the environment
+// before it sends a shadow ray along one of them (closesthit.rchit). It is
+// the noise the eye sees; the surfaces after it draw one.
+const uint kEnvDraws = 8u;
+uint environmentDraws(uint flags) {
+    return (flags & kFlagManyDraws) != 0u ? kEnvDraws : 1u;
+}
 
 // Must match IBL.cpp DirToEquirectUV / mesh.frag dirToUV exactly (including
 // the world -> env swizzle: the HDRI is Y-polar, the world Z-up).
@@ -178,19 +192,17 @@ vec3 studioBackdrop(vec3 dir) {
 // which upscales to a mushy background).
 layout(binding = 8, set = 0) uniform sampler2D uEnvironment;
 
-// The environment as a thing to draw directions from (IBLPrecompute's
-// EnvSampler, IBL.h): an alias table over its texels, so a draw is two reads
-// whatever the map's size. `density` is the texel's probability over a
-// uniform one's.
-struct EnvTexel {
-    float keep;
-    uint alias;
+// The environment as a thing to draw directions from: IBLPrecompute's
+// EnvTable (IBL.h says what the entries are), in cells of the map.
+struct EnvEntry {
+    float upTo;
     float density;
+    uint from;
 };
 layout(binding = 10, set = 0, std430) readonly buffer EnvTable {
     uint envWidth;
     uint envHeight;
-    EnvTexel envTexels[];
+    EnvEntry envEntries[]; // the rows, then the cells row by row
 };
 
 vec3 environmentRadiance(vec3 dir) {
@@ -198,7 +210,7 @@ vec3 environmentRadiance(vec3 dir) {
     return textureLod(uEnvironment, dirToUV(dir), 0.0).rgb;
 }
 
-// Per steradian. The map's texels crowd toward its poles by sin(theta).
+// Per steradian. The map's cells crowd toward its poles by sin(theta).
 float environmentPdf(float density, float v) {
     return density / (2.0 * STILL_PI * STILL_PI * max(sin(STILL_PI * v), 1e-4));
 }
@@ -206,7 +218,7 @@ float environmentPdf(vec3 dir) {
     vec2 uv = dirToUV(dir);
     uint x = min(uint(fract(uv.x) * float(envWidth)), envWidth - 1u);
     uint y = min(uint(uv.y * float(envHeight)), envHeight - 1u);
-    return environmentPdf(envTexels[y * envWidth + x].density, uv.y);
+    return environmentPdf(envEntries[envHeight + y * envWidth + x].density, uv.y);
 }
 #endif
 

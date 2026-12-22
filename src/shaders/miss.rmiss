@@ -34,7 +34,7 @@ void main() {
     // one (the power heuristic), so together they count it once.
     if ((payload.flags & kFlagIndirect) != 0u && payload.lastPdf > 0.0) {
         float a = payload.lastPdf * payload.lastPdf;
-        float b = environmentPdf(dir);
+        float b = float(environmentDraws(payload.flags)) * environmentPdf(dir);
         light *= a / (a + b * b);
     }
     // The path's last ray asks only whether the environment is there

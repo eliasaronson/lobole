@@ -182,13 +182,12 @@ static bool UploadImage(VkDevice device, VkPhysicalDevice phys, VkQueue queue,
 }
 
 bool IBLTextures::UploadEnvTable(const IBLPrecompute::Image& env) {
-  const std::vector<IBLPrecompute::EnvTexel> table =
-      IBLPrecompute::BuildEnvTable(env);
-  const uint32_t head[2] = {static_cast<uint32_t>(env.width),
-                            static_cast<uint32_t>(env.height)};
-  static_assert(sizeof(IBLPrecompute::EnvTexel) == 12,
-                "EnvTexel must match still.glsl's std430 struct");
-  const VkDeviceSize body = table.size() * sizeof(table[0]);
+  const IBLPrecompute::EnvTable table = IBLPrecompute::BuildEnvTable(env);
+  const uint32_t head[2] = {static_cast<uint32_t>(table.width),
+                            static_cast<uint32_t>(table.height)};
+  static_assert(sizeof(IBLPrecompute::EnvEntry) == 12,
+                "EnvEntry must match still.glsl's std430 struct");
+  const VkDeviceSize body = table.entries.size() * sizeof(table.entries[0]);
   const VkDeviceSize size = sizeof(head) + body;
   VkBuffer staging = VK_NULL_HANDLE;
   VkDeviceMemory stagingMem = VK_NULL_HANDLE;
@@ -201,8 +200,8 @@ bool IBLTextures::UploadEnvTable(const IBLPrecompute::Image& env) {
   void* mapped = nullptr;
   vkMapMemory(m_device, stagingMem, 0, size, 0, &mapped);
   std::memcpy(mapped, head, sizeof(head));
-  std::memcpy(static_cast<uint8_t*>(mapped) + sizeof(head), table.data(),
-              static_cast<size_t>(body));
+  std::memcpy(static_cast<uint8_t*>(mapped) + sizeof(head),
+              table.entries.data(), static_cast<size_t>(body));
   vkUnmapMemory(m_device, stagingMem);
   const bool ok = vkutil::CreateBuffer(
       m_device, m_physicalDevice, size,

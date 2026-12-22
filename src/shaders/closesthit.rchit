@@ -187,18 +187,30 @@ vec3 glassSurface(vec3 worldPos, vec3 Nsurf, Material mat) {
     return ubo.lightColor.rgb * ubo.lightDir.w * glint * F * 4.0;
 }
 
+// Which of the `count` table entries from `first` the share `u` falls in;
+// `u` becomes how far into it, 0 to 1.
+uint findShare(uint first, uint count, inout float u) {
+    uint i = envEntries[first + min(uint(u * float(count)), count - 1u)].from;
+    float below = i > 0u ? envEntries[first + i - 1u].upTo : 0.0;
+    float upTo = envEntries[first + i].upTo;
+    while (upTo <= u && i + 1u < count) {
+        below = upTo;
+        upTo = envEntries[first + ++i].upTo;
+    }
+    u = upTo > below ? clamp((u - below) / (upTo - below), 0.0, 1.0) : 0.5;
+    return i;
+}
+
 // A direction drawn from the environment in proportion to its light, and its
 // density per steradian. In map space, turned back through the rig's
 // rotation, so a turned studio is sampled where it is seen. The inverse of
 // dirToUV (still.glsl).
-vec3 sampleEnvironment(vec2 pick, vec2 within, out float pdf) {
-    uint n = envWidth * envHeight;
-    uint i = min(uint(pick.x * float(n)), n - 1u);
-    if (pick.y >= envTexels[i].keep) i = envTexels[i].alias;
-    vec2 uv = (vec2(i % envWidth, i / envWidth) +
-               within) /
-              vec2(envWidth, envHeight);
-    pdf = environmentPdf(envTexels[i].density, uv.y);
+vec3 sampleEnvironment(vec2 pick, out float pdf) {
+    uint y = findShare(0u, envHeight, pick.y);
+    uint first = envHeight + y * envWidth;
+    uint x = findShare(first, envWidth, pick.x);
+    vec2 uv = (vec2(x, y) + pick) / vec2(envWidth, envHeight);
+    pdf = environmentPdf(envEntries[first + x].density, uv.y);
     float theta = uv.y * STILL_PI, phi = (uv.x - 0.5) * 2.0 * STILL_PI;
     vec3 e = vec3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
     return normalize(vec3(e.x, -e.z, e.y) * mat3(ubo.envRotation));
@@ -235,14 +247,44 @@ vec3 pathSurface(BrdfSurface surf, vec3 P, vec3 Ns, Material mat) {
     if ((payload.flags & kFlagIndirect) == 0u)
         found += 0.5 * rigFillAndRim(surf, mat.specular);
 
-    float pdf;
-    vec3 E = sampleEnvironment(nextPair(payload), nextPair(payload), pdf);
-    vec3 f = brdf_eval(surf, E);
-    if (brdf_luma(f) > 0.0 && dot(E, Ns) > 0.0) {
-        float b = brdf_pdf(surf, E);
-        found += f * environmentRadiance(E) * (pdf / (pdf * pdf + b * b)) *
-                 traceVisibility(P, E, ubo.params.y, kMaskModel);
+    // Several directions are drawn and one of them gets the shadow ray, each
+    // as likely as what it would bring. A lobe takes in little of the map
+    // and the light in it is uneven, so a single draw mostly found nothing.
+    payload.flags &= ~kFlagManyDraws;
+    if ((payload.flags & kFlagIndirect) == 0u)
+        payload.flags |= kFlagManyDraws;
+    const uint draws = environmentDraws(payload.flags);
+    payload.drawn += 2u;
+    vec3 chosen = vec3(0.0), E = Ns;
+    float total = 0.0;
+    float pick = pairAt(payload, pc.sampleIndex).x;
+    payload.drawn -= 1u;
+    for (uint i = 0u; i < draws; ++i) {
+        float pdf;
+        vec3 dir = sampleEnvironment(
+            pairAt(payload, pc.sampleIndex * draws + i), pdf);
+        vec3 f = brdf_eval(surf, dir);
+        if (brdf_luma(f) <= 0.0 || dot(dir, Ns) <= 0.0) continue;
+        float a = float(draws) * pdf, b = brdf_pdf(surf, dir);
+        vec3 g = f * environmentRadiance(dir) * (a / (a * a + b * b));
+        float l = brdf_luma(g);
+        if (l <= 0.0) continue;
+        total += l;
+        // One uniform number serves every choice: what is left of it after
+        // each is uniform again.
+        float p = l / total;
+        if (pick < p) {
+            chosen = g / l;
+            E = dir;
+            pick /= p;
+        } else {
+            pick = (pick - p) / (1.0 - p);
+        }
     }
+    payload.drawn += 1u;
+    if (total > 0.0)
+        found += total * chosen *
+                 traceVisibility(P, E, ubo.params.y, kMaskModel);
 
     vec3 u = vec3(nextPair(payload), nextPair(payload).x);
     payload.throughput = brdf_sample(surf, u, payload.nextDir, payload.lastPdf);
