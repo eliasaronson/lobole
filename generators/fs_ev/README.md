@@ -1177,14 +1177,11 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (a build after the frame's and the aero's studies,
-2026-12-18, the lines of sight and envelopes the app's): `fs_rules.py`
-carries 361 rules (190 geo, 20 koz, 8 fem, 1 mass, 33 calc, 66 doc, 12
-test, 31 n/a). Of the 252 checks 202 pass, 48 are not checked (each names
-the plan that will check it, or says none holds it) and 2 fail: EV
-4.10.8 (the TSAL, read per direction: [the
-TSAL](#the-tsal-and-ev-4108s-reading)) and S 3.4.1 (the cost BOM: 17 parts
-are more than one purchase each, and four order codes are combined).
+`rules_report.md` (round 26's build, with its studies, the lines of sight
+and envelopes the app's): `fs_rules.py` carries 371 rules (199 geo, 21 koz,
+8 fem, 1 mass, 33 calc, 66 doc, 12 test, 31 n/a). Of the 262 checks **208
+pass, none fails** and 54 are not checked (each names the plan that will
+check it, or says none holds it).
 T 4.8.2 passes since the firewall's joint grommet is cut round the
 joints' pieces and the bolts' hex heads as the car places them (cut round
 each piece's section across the stack, it stood off the heads where the
@@ -1194,16 +1191,9 @@ to the driver passed there). Of the
 test](#the-brake-test-in-111); IN 7 by T 2.9.3's tilt) and 10 are not
 predicted (IN 9 and EV 4.5.4 wait for fs-ts-wiring's rain prediction;
 egress, free play, the screwdriver and the rest no model can).
-Of the 32 design checks 29 pass and 3 fail:
-- the dynamics' front bar span (49.3-53.7 % of the roll stiffness front
-  across its three holes, against 46-54 either way): no catalogue set
-  with the front hole the solve keeps reaches both ends;
-- the phase cables over the motion: the front motor's lead out of the
-  motor's own gland (in the rear cover's face) folds on 30.8 mm (43.2
-  allowed) at 265 mm (its worst reach 259), and the rear left one changes
-  side of the TSAC's segment 4 between two poses;
-- T 7.2 hoses: the hose from the inverters to the tee stands 2.33 mm off
-  the TS bay's front plate, 2.5 asked.
+Of the 35 design checks 34 pass and 1 fails: the phase cables over the
+motion, where the front motor's lead (314 mm) is 12 mm short at one lock
+and no path found for it is one to build. The rear ones pass.
 
 **Mass**: the first build on main read 280 kg because the mass model
 gave every body of `motor_*` the datasheet's 3.55 kg: the real motor has
@@ -3547,7 +3537,7 @@ and an outline scooped 2 mm (read 0.32 mm hollow; the arc itself 0.0).
   requirement's `source`): all 11 pass.
 - **Lines of sight and envelopes** (EV 4.10.8, T 4.8.2, T 7.2.3, T 2.3.1
   and the RPE's and surface envelope's rows), the app's on the built car:
-  EV 4.10.8 fails, the others pass
+  all pass (EV 4.10.8 since round 26's TSAL)
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
 - **EV 4.4.3**: no motor lead can reach the driver or the cockpit
   opening wherever it breaks ([the tractive system outside the
