@@ -128,6 +128,28 @@ strip cannot give to a sphere of R262.
   wrong: the body's inside offset with every face kept, less the opened
   face's own thickness of wall.
 
+### Deleting a wall beside a bevel is refused on a thin plate
+
+- **Symptom:** Delete Face of a pocket's wall whose corner carries a
+  chamfer, on a through pocket, is refused "could not heal around ...: the
+  faces around them do not meet when extended (parallel or tangent)" on a
+  thin plate and builds on a thicker one, though the bevel and the opposite
+  wall do meet. In a 40 × 30 plate, a 2.5 × 7.5 through pocket with one
+  corner chamfered 0.13: Delete Face of the 2.37 mm wall beside the bevel is
+  refused at a plate thickness of 1.4, 2 and 2.3 mm and builds at 2.4, 2.6,
+  3 and 7.5, each removing the triangle the bevel cuts off (21.0634 mm³ at
+  7.5). In the action matrix, `fuzz/7` at `120/g1327262846;M120;M150`.
+- **Cause:** the reach of the extension, by the numbers: it builds from the
+  thickness that equals the wall's width (between 2.3 and 2.4 for a wall of
+  2.37, between 1.4 and 1.6 for one of 1.5), which is where the deleted
+  face's diagonal reaches the length the 45° bevel must grow by. The
+  kernel's source was not read for it.
+- **Where:** `BRepAlgoAPI_Defeaturing` under `directedit` in
+  `src/core/features/DeleteFaceFeature.cpp`, whose message names the wrong
+  reason here.
+- **Likely fix:** extend the neighbours by the body's size where the first
+  try is refused, in a patch to the kernel's feature removal.
+
 ### Deleting half a corner relief's round is refused between two radii
 
 - **Symptom:** on `tests/golden/v113-closed-corner.json` (1.5 mm sheet, a
