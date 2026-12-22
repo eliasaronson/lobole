@@ -935,7 +935,9 @@ TEST_CASE("export_print_job's summary answers its struct on every branch",
     JsonPaths(answer, "", reached);
   };
   read(plain, std::nullopt);
-  read(zoned, config);
+  // In place: json converts to an optional by itself too, and GCC 15 calls
+  // the two ways ambiguous.
+  read(zoned, std::optional<json>(std::in_place, config));
   std::set<std::string> declared = StructPaths<remote::PrintJobExport>("");
   // A mesh body's note and a Derived copy's source part: export_print_job
   // over a scan and a copy, which tests/print_job_smoke.py drives under the
