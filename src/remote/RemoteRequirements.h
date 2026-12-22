@@ -16,6 +16,9 @@
 #include <vector>
 
 class AssemblyDocument;
+namespace req {
+struct Requirement;
+}
 namespace ui {
 struct AppState;
 }
@@ -87,6 +90,15 @@ Expectations ReadExpectations(ui::AppState& state, const nlohmann::json& spec,
 nlohmann::json JudgeExpectations(ui::AppState& state, const Expectations& e);
 // The same, as its struct (batch's `expect`).
 ExpectAnswer ExpectAnswerOf(ui::AppState& state, const Expectations& e);
+
+// Where a requirement stands on the evidence it has, and why when it is not
+// met: read, never measured, so nothing is written -- an `expression` one
+// included, which list_requirements measures where it is.
+struct RequirementStanding {
+  std::string state; // as list_requirements names it
+  std::string note;
+};
+RequirementStanding StandingOf(ui::AppState& state, const req::Requirement& r);
 
 // Every requirement's row with its state, as list_requirements answers it.
 nlohmann::json RequirementRows(ui::AppState& state);

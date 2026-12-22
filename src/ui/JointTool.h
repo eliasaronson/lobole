@@ -41,6 +41,15 @@ AttachmentRun
 PrepareActiveAttachment(AppState& state,
                         const std::vector<attach::LeafRef>& ground,
                         const std::vector<attach::LeafRef>& only);
+// The same for any assembly of the project, in front or not, over `leaves`,
+// its flattened tree. `asms` finds the assemblies below it; null is the
+// project's own.
+AttachmentRun
+PrepareAttachment(AppState& state, const AssemblyDocument& top,
+                  const std::vector<assembly::FlatInstance>& leaves,
+                  const std::vector<attach::LeafRef>& ground,
+                  const std::vector<attach::LeafRef>& only,
+                  const assembly::AssemblyResolver& asms = nullptr);
 
 // The check as a cancellable `attachment` job
 // (docs/ui/long-operations.md#the-attachment-check): attach::Run on a

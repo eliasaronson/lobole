@@ -355,21 +355,20 @@ Document& RequirePartDoc(Document* doc, const char* what) {
   return *doc;
 }
 
-namespace {
-
 // Round-8 retro: connected components of a part's bodies (largest first) —
 // the compact core of contact_report's body scope, reused by
 // check_geometry's automatic floating-bodies warning so the class is
 // opt-OUT instead of opt-in.
 std::vector<std::vector<std::string>>
-BodyComponentNames(const Document& doc, double touchTol, double window) {
+BodyComponentNames(const std::vector<Body>& bodies, double touchTol,
+                   double window) {
   struct Ent {
     const Body* body;
     std::vector<Body> single;
     glm::dvec3 min, max;
   };
   std::vector<Ent> ents;
-  for (const Body& b : doc.GetBodies()) {
+  for (const Body& b : bodies) {
     Ent e{&b, {}, {}, {}};
     e.single.push_back(b);
     if (Measure::WorldBounds(e.single, glm::dmat4(1.0), e.min, e.max))
@@ -425,8 +424,6 @@ BodyComponentNames(const Document& doc, double touchTol, double window) {
             [](const auto& a, const auto& b) { return a.size() > b.size(); });
   return out;
 }
-
-} // namespace
 
 // describe: one row per `m ==` branch in HandleMeasureRpc below --
 // extend together.
@@ -3205,7 +3202,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // thought to ask. `ok` is untouched (disjoint multi-body parts can be
     // legitimate); scripts assert `connected` where it matters.
     if (bodies.size() >= 2 && only < 0) {
-      const auto comps = BodyComponentNames(part, 1e-3, 1.0);
+      const auto comps = BodyComponentNames(part.GetBodies(), 1e-3, 1.0);
       answer.body_components = comps;
       answer.connected = comps.size() <= 1;
       if (comps.size() > 1) {

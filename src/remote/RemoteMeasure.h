@@ -10,7 +10,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
+struct Body;
 class Document;
 namespace ui {
 struct AppState;
@@ -32,5 +34,13 @@ std::optional<nlohmann::json> HandleMeasureRpc(ui::AppState& state,
 
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> MeasureMethodDocs();
+
+// The bodies' connected components by name, largest first: bodies whose
+// meshes come within `touchTol` of each other join; a pair whose boxes are
+// further apart than `window` is not asked. Pure, so a worker may ask it of
+// copies.
+std::vector<std::vector<std::string>>
+BodyComponentNames(const std::vector<Body>& bodies, double touchTol,
+                   double window);
 
 } // namespace remote

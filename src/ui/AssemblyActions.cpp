@@ -454,23 +454,38 @@ int SolveActiveAssemblyDriven(AppState& state, uint64_t mateId, MateDof dof,
       .erroredMates;
 }
 
-bool AssemblyPartsStale(AppState& state) {
-  if (!state.assembly)
-    return false;
+namespace {
+bool StaleAgainst(AppState& state, const AssemblyDocument& asmDoc,
+                  const std::unordered_map<uint64_t, uint64_t>& solved) {
   // A route part is the routes' output, rewritten by the solve itself: its
   // version never asks for another solve
   // (docs/assemblies/routing.md#the-route-part).
-  const std::set<uint64_t> routeParts = RoutePartsOf(*state.assembly);
-  for (const auto& [slotId, version] :
-       assembly::SubtreeVersions(*state.assembly, PartResolverFor(state),
-                                 AssemblyResolverFor(state))) {
+  const std::set<uint64_t> routeParts = RoutePartsOf(asmDoc);
+  for (const auto& [slotId, version] : assembly::SubtreeVersions(
+           asmDoc, PartResolverFor(state), AssemblyResolverFor(state))) {
     if (routeParts.contains(slotId))
       continue;
-    const auto it = state.solvedPartVersions.find(slotId);
-    if (it == state.solvedPartVersions.end() || it->second != version)
+    const auto it = solved.find(slotId);
+    if (it == solved.end() || it->second != version)
       return true; // never stamped, or something below regenerated since
   }
   return false;
+}
+} // namespace
+
+bool AssemblyPartsStale(AppState& state) {
+  return state.assembly &&
+         StaleAgainst(state, *state.assembly, state.solvedPartVersions);
+}
+
+bool SlotAssemblyStale(AppState& state, size_t i) {
+  const AssemblyDocument* a = SlotAssembly(state, i);
+  if (a == nullptr)
+    return false;
+  return StaleAgainst(state, *a,
+                      a == state.assembly.get()
+                          ? state.solvedPartVersions
+                          : state.parts[i].solvedPartVersions);
 }
 
 namespace {

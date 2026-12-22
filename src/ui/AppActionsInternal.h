@@ -311,6 +311,11 @@ void SyncInContextGhosts(AppState& state);
 // they were file-static while both lived in one 6,400-line file.
 Document* SlotDoc(AppState& state, size_t i);
 AssemblyDocument* SlotAssembly(AppState& state, size_t i);
+// AssemblyPartsStale for any assembly tab: true when slot `i` holds an
+// assembly this session has not solved, or one something below has changed
+// under since. What a solve leaves (a mate's error, a pose) is then old, or
+// missing, which reads the same as fine. False for any other tab.
+bool SlotAssemblyStale(AppState& state, size_t i);
 DrawingDocument* SlotDrawing(AppState& state, size_t i);
 cam::JobDocument* SlotJob(AppState& state, size_t i);
 fem::SimDocument* SlotSim(AppState& state, size_t i);

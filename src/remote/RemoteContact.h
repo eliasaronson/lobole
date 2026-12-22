@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/AssemblyQueries.h"
 #include "core/MeasureInsertion.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
@@ -56,6 +57,31 @@ std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
                                                const std::string& method,
                                                const nlohmann::json& request,
                                                const RpcParams& params);
+
+// The parts at the ends of an assembly's tree against each other
+// (docs/inspect/README.md#checking-a-whole-model), at every level at once:
+// each pair the meshes find crossing or touching is weighed by the boolean,
+// so a seated face, a thread and a press fit are not clashes; a pair they
+// prove apart keeps the meshes' gap, good to both deflections. No exact
+// distance is taken. Pure: a worker runs it on copies. Stops at `deadlineS`
+// (0: none) or `cancel`, the pairs left over counted.
+struct LeafContact {
+  struct Pair {
+    size_t a = 0, b = 0; // into the leaves
+    double gapMm = 0.0;  // of a near one
+    double volumeMm3 = 0.0, depthMm = 0.0;
+    glm::dvec3 atMm{0.0}, loMm{0.0}, hiMm{0.0}; // where they overlap
+    std::string note;
+  };
+  std::vector<Pair> clashes, touching, close;
+  size_t pairs = 0, weighed = 0, unchecked = 0;
+  // Pairs too heavy for a boolean, or one that failed: not known.
+  std::vector<Pair> refused;
+};
+LeafContact SweepLeaves(const std::vector<asmquery::Leaf>& leaves,
+                        double nearMm, double deadlineS,
+                        const std::atomic<bool>* cancel,
+                        std::atomic<double>* fraction);
 
 // check_seal's answer for a report (docs/inspect/README.md#seals): sealed,
 // least_width_mm (the widest closed ring's narrowest; 0 when none closes),

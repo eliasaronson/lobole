@@ -292,11 +292,20 @@ PrepareActiveAttachment(AppState& state,
                         const std::vector<attach::LeafRef>& only) {
   if (!state.assembly)
     throw std::runtime_error("the active document is not an assembly");
+  return PrepareAttachment(state, *state.assembly, FlattenActiveAssembly(state),
+                           ground, only);
+}
+
+AttachmentRun
+PrepareAttachment(AppState& state, const AssemblyDocument& top,
+                  const std::vector<assembly::FlatInstance>& leaves,
+                  const std::vector<attach::LeafRef>& ground,
+                  const std::vector<attach::LeafRef>& only,
+                  const assembly::AssemblyResolver& asms) {
   AttachmentRun run;
-  run.version = state.assembly->Version();
-  run.input = attach::Prepare(*state.assembly, FlattenActiveAssembly(state),
-                              Resolver(state), ground, only, TheCache(),
-                              /*copies=*/true);
+  run.version = top.Version();
+  run.input = attach::Prepare(top, leaves, asms ? asms : Resolver(state),
+                              ground, only, TheCache(), /*copies=*/true);
   return run;
 }
 

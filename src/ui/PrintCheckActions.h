@@ -17,6 +17,7 @@
 #include <vector>
 
 class Document;
+struct Body;
 struct AppState;
 
 namespace ui {
@@ -29,7 +30,7 @@ struct PrintCheckAsk {
   std::optional<double> maxBridgeMm;
   std::optional<double> minGapMm; // the gap a side
   std::optional<double> stlDeflectionMm;
-  std::optional<double> minAirMm; // the air over another piece
+  std::optional<double> minAirMm;     // the air over another piece
   std::optional<double> slenderRatio; // height over the least width
   // Members the caller declares to bend, beside the part's snap hooks: a
   // flexure that is not a SnapHook feature. `designFactor` 0 = 1, the
@@ -60,6 +61,22 @@ struct PrintCheckRun {
   // The process's, when used.
   std::string overhangSource, bridgeSource, airSource, slenderSource;
 };
+
+// The check in two halves: read on the main thread (the bodies, the limits
+// the part's print sets), then run on any thread, over `bodies` -- which a
+// caller that runs it on a worker replaces with copies, in the same order.
+struct PrintCheckPlan {
+  PrintCheckRun run; // all but the report
+  std::vector<const Body*> bodies;
+  bool meshes = false, printed = false;
+  bool overhang = true, bridge = true, slender = true; // has a limit
+  std::string noAir;
+};
+[[nodiscard]] PrintCheckPlan PreparePrintCheck(AppState& state,
+                                               const Document& part,
+                                               const std::set<uint64_t>* only,
+                                               const PrintCheckAsk& ask);
+[[nodiscard]] PrintCheckRun RunPrintCheck(PrintCheckPlan plan);
 
 // The check over the part's non-reference bodies (only those created by a
 // feature in `only`, when given), each body's brim read as a print job

@@ -18,8 +18,9 @@ namespace ui {
 struct AppState;
 }
 namespace attach {
+struct LeafRef;
 struct Report;
-}
+} // namespace attach
 namespace assembly {
 struct SolveError;
 }
@@ -55,6 +56,10 @@ bool LeaveAssemblyMeshing(ui::AppState& state, const std::string& method,
 // check_attachment's answer (its row's `returns`), for a caller that ran
 // the check itself: the `attached` requirement on its worker.
 nlohmann::json AttachmentJson(const attach::Report& report);
+
+// `ground` as check_attachment takes it, for `method`; empty when not given.
+std::vector<attach::LeafRef> GroundRefs(const RpcParams& p,
+                                        const std::string& method);
 
 // What an errored_mates counts, named
 // (docs/assemblies/README.md#errors-inside-a-flexible-placement): the rows

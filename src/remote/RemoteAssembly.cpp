@@ -3834,6 +3834,14 @@ std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
 
 } // namespace
 
+std::vector<attach::LeafRef> GroundRefs(const RpcParams& p,
+                                        const std::string& method) {
+  // rpc-params: ground
+  if (!p.contains("ground"))
+    return {};
+  return LeafRefsForKey(p.at("ground"), method.c_str(), "ground");
+}
+
 namespace {
 // A count by kind into the field of that name; a kind the struct does not
 // name is a programming error, refused rather than dropped from the answer.

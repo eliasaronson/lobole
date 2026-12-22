@@ -12,7 +12,13 @@
 
 namespace asmquery {
 
-std::vector<Leaf> Leaves(const std::vector<assembly::FlatInstance>& flat) {
+void Bound(Leaf& leaf) {
+  leaf.bounded =
+      Measure::WorldBounds(leaf.bodies, glm::dmat4(1.0), leaf.lo, leaf.hi);
+}
+
+std::vector<Leaf> Leaves(const std::vector<assembly::FlatInstance>& flat,
+                         bool bounds) {
   std::vector<Leaf> out;
   for (const assembly::FlatInstance& inst : flat) {
     if (!inst.visible || inst.part == nullptr)
@@ -33,8 +39,8 @@ std::vector<Leaf> Leaves(const std::vector<assembly::FlatInstance>& flat) {
     for (const assembly::FlatInstance::Level& l : inst.levels)
       leaf.label += (leaf.label.empty() ? "" : "/") + l.name;
     leaf.label += (leaf.label.empty() ? "" : "/") + inst.name;
-    leaf.bounded =
-        Measure::WorldBounds(leaf.bodies, glm::dmat4(1.0), leaf.lo, leaf.hi);
+    if (bounds)
+      Bound(leaf);
     out.push_back(std::move(leaf));
   }
   return out;

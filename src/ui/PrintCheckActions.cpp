@@ -16,11 +16,12 @@
 
 namespace ui {
 
-PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
-                            const std::set<uint64_t>* only,
-                            const PrintCheckAsk& ask) {
-  PrintCheckRun run;
-  std::vector<const Body*> bodies;
+PrintCheckPlan PreparePrintCheck(AppState& state, const Document& part,
+                                 const std::set<uint64_t>* only,
+                                 const PrintCheckAsk& ask) {
+  PrintCheckPlan plan;
+  PrintCheckRun& run = plan.run;
+  std::vector<const Body*>& bodies = plan.bodies;
   const auto& all = part.GetBodies();
   for (size_t i = 0; i < all.size(); ++i) {
     // Derived reference bodies are other parts' geometry: never printed,
@@ -245,11 +246,23 @@ PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
     }
   }
 
-  run.report = meshes > 0 ? printcheck::CheckMeshes(bodies, o)
-                          : printcheck::Check(bodies, o);
+  plan.meshes = meshes > 0;
+  plan.printed = proc.has_value();
+  plan.overhang = overhang;
+  plan.bridge = bridge;
+  plan.slender = slender;
+  plan.noAir = noAir;
+  return plan;
+}
+
+PrintCheckRun RunPrintCheck(PrintCheckPlan plan) {
+  PrintCheckRun run = std::move(plan.run);
+  const printcheck::Options& o = run.options;
+  run.report = plan.meshes ? printcheck::CheckMeshes(plan.bodies, o)
+                           : printcheck::Check(plan.bodies, o);
   const std::string unprinted =
       "the part has no print process: set_print_process, or state ";
-  if (!overhang) {
+  if (!plan.overhang) {
     run.report.overhang.status = printcheck::Status::Skipped;
     run.report.overhang.note = unprinted + "max_overhang_deg";
     // The worst angle stands on its own; an area past a limit nobody chose
@@ -258,24 +271,31 @@ PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
     run.report.overhang.areaMm2 = 0.0;
     run.report.overhang.faces.clear();
   }
-  if (!bridge) {
+  if (!plan.bridge) {
     run.report.bridges.status = printcheck::Status::Skipped;
     run.report.bridges.note = unprinted + "max_bridge_mm";
     run.report.bridges.limitMm = 0.0;
   }
   if (!o.minAirMm)
-    run.report.stacking.note = noAir.empty() ? unprinted + "min_air_mm" : noAir;
-  if (!proc)
+    run.report.stacking.note =
+        plan.noAir.empty() ? unprinted + "min_air_mm" : plan.noAir;
+  if (!plan.printed)
     run.report.flex.note = "the part has no print process, so nothing says "
                            "how a member that bends lies to its layers: "
                            "set_print_process";
-  if (!slender) {
+  if (!plan.slender) {
     run.report.slender.status = printcheck::Status::Skipped;
     run.report.slender.note = unprinted + "max_slender_ratio";
   } else if (o.slenderRatio <= 0.0) {
     run.report.slender.note = run.slenderSource + "; state max_slender_ratio";
   }
   return run;
+}
+
+PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
+                            const std::set<uint64_t>* only,
+                            const PrintCheckAsk& ask) {
+  return RunPrintCheck(PreparePrintCheck(state, part, only, ask));
 }
 
 } // namespace ui

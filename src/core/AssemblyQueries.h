@@ -35,8 +35,12 @@ struct Leaf {
   bool bounded = false; // false: no box (no valid shape), pairs with nothing
 };
 
-// Every visible leaf with matter, in the flattened order.
-std::vector<Leaf> Leaves(const std::vector<assembly::FlatInstance>& flat);
+// Every visible leaf with matter, in the flattened order. Without `bounds` the
+// boxes are left for Bound, which a caller that gives a worker copies of the
+// bodies asks there.
+std::vector<Leaf> Leaves(const std::vector<assembly::FlatInstance>& flat,
+                         bool bounds = true);
+void Bound(Leaf& leaf);
 
 // The leaves under `chain`: the leaf it names, or every leaf of the
 // sub-assembly it names, at any depth.

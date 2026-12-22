@@ -1322,11 +1322,12 @@ collide::Side SideOf(const Body& b) {
 // which weighs it; one whose triangles do not is asked for its exact
 // distance first (Measure::ClearanceBetween), and needs no boolean when
 // that proves it apart.
-bool MeshCrosses(const ContactEnt& a, const ContactEnt& b, double& deflection) {
-  for (const Body& x : a.bodies) {
+bool MeshCrosses(const std::vector<Body>& a, const std::vector<Body>& b,
+                 double& deflection) {
+  for (const Body& x : a) {
     if (!x.IsMesh() && !x.shape.IsValid())
       continue;
-    for (const Body& y : b.bodies) {
+    for (const Body& y : b) {
       if (!y.IsMesh() && !y.shape.IsValid())
         continue;
       // A mesh body by its own triangles (collide::MeshOf).
@@ -1421,7 +1422,7 @@ ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
         }
         if (sw.mesh) {
           double d = 0.0;
-          const bool crosses = MeshCrosses(ents[i], ents[j], d);
+          const bool crosses = MeshCrosses(ents[i].bodies, ents[j].bodies, d);
           double seen = deflection.load(std::memory_order_relaxed);
           while (d > seen && !deflection.compare_exchange_weak(
                                  seen, d, std::memory_order_relaxed))
@@ -1564,6 +1565,127 @@ ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
         collide::Forget(b.shape);
   return out;
 }
+
+} // namespace
+
+LeafContact SweepLeaves(const std::vector<asmquery::Leaf>& leaves,
+                        double nearMm, double deadlineS,
+                        const std::atomic<bool>* cancel,
+                        std::atomic<double>* fraction) {
+  constexpr double kTouchMm = 1e-3;
+  constexpr size_t kFaceBudget = 20000; // contact_report's exact_face_budget
+  std::vector<const asmquery::Leaf*> ents;
+  std::vector<size_t> index, faces;
+  std::vector<bool> scans;
+  std::vector<glm::dvec3> mins, maxs;
+  std::vector<const CADShape*> shapes;
+  for (size_t i = 0; i < leaves.size(); ++i) {
+    if (!leaves[i].bounded)
+      continue;
+    ents.push_back(&leaves[i]);
+    index.push_back(i);
+    mins.push_back(leaves[i].lo);
+    maxs.push_back(leaves[i].hi);
+    size_t n = 0;
+    scans.push_back(std::any_of(leaves[i].bodies.begin(),
+                                leaves[i].bodies.end(),
+                                [](const Body& b) { return b.IsMesh(); }));
+    for (const Body& b : leaves[i].bodies) {
+      n += static_cast<size_t>(b.shape.FaceCount());
+      if (b.shape.IsValid())
+        shapes.push_back(&b.shape);
+    }
+    faces.push_back(n);
+  }
+  // Before the workers, as RunContactSweep warms them.
+  collide::WarmAll(shapes);
+  struct Result {
+    enum class State { Clear, Near, Touching, Clash, Unknown } state;
+    LeafContact::Pair pair;
+    bool weighed = false;
+  };
+  LeafContact out;
+  SweepPlan plan =
+      PlanSweep(mins, maxs, nearMm, std::numeric_limits<size_t>::max());
+  RunSweep(
+      plan, deadlineS,
+      [&](size_t i, size_t j) -> Result {
+        using State = Result::State;
+        Result r{State::Clear, {}, false};
+        double deflection = 0.0;
+        // A mesh body has no B-Rep whose mesh is cached: its pair is weighed.
+        const bool scan = scans[i] || scans[j];
+        if (!MeshCrosses(ents[i]->bodies, ents[j]->bodies, deflection)) {
+          const asmquery::Reach g =
+              asmquery::Distance(*ents[i], *ents[j], /*exact=*/false, nearMm);
+          if (g.known && !scan && g.distance > g.tolerance + kTouchMm) {
+            r.pair.gapMm = g.distance;
+            r.state = g.distance <= nearMm ? State::Near : State::Clear;
+            return r;
+          }
+          // Within both deflections: the meshes cannot tell a hair of air
+          // from a seated face, and nothing here needs it told.
+          if (g.known && !scan) {
+            r.state = State::Touching;
+            return r;
+          }
+        }
+        if (faces[i] + faces[j] > kFaceBudget) {
+          r.state = State::Unknown;
+          r.pair.note = "their faces are too many for an exact boolean";
+          return r;
+        }
+        const auto c = Measure::ContactBetween(
+            ents[i]->bodies, glm::dmat4(1.0), ents[j]->bodies, glm::dmat4(1.0),
+            /*wantDistance=*/scan, /*wantDepth=*/true);
+        r.weighed = true;
+        if (!c) {
+          r.state = State::Unknown;
+          r.pair.note = "the boolean failed on them";
+          return r;
+        }
+        r.state = c->Clashes() ? State::Clash : State::Touching;
+        if (scan && !c->Clashes() &&
+            c->distance > c->meshToleranceMm + kTouchMm) {
+          r.pair.gapMm = c->distance;
+          r.state = c->distance <= nearMm ? State::Near : State::Clear;
+          return r;
+        }
+        r.pair.volumeMm3 = c->volume;
+        r.pair.depthMm = c->depthKnown ? c->depth : 0.0;
+        r.pair.atMm = c->sites.empty() ? c->centroid : c->sites[0].centroid;
+        r.pair.loMm = c->overlapMin;
+        r.pair.hiMm = c->overlapMax;
+        if (!c->fitsRefused.empty())
+          r.pair.note =
+              c->fitsRefused.front().fit + ": " + c->fitsRefused.front().reason;
+        else if (!c->snapsRefused.empty())
+          r.pair.note = c->snapsRefused.front().hook + ": " +
+                        c->snapsRefused.front().reason;
+        return r;
+      },
+      [&](size_t i, size_t j, const Result& r) {
+        using State = Result::State;
+        LeafContact::Pair p = r.pair;
+        p.a = index[i];
+        p.b = index[j];
+        out.weighed += r.weighed ? 1 : 0;
+        if (r.state == State::Clash)
+          out.clashes.push_back(std::move(p));
+        else if (r.state == State::Touching)
+          out.touching.push_back(std::move(p));
+        else if (r.state == State::Near)
+          out.close.push_back(std::move(p));
+        else if (r.state == State::Unknown)
+          out.refused.push_back(std::move(p));
+      },
+      cancel, fraction);
+  out.pairs = plan.exact.size();
+  out.unchecked = plan.overBudget;
+  return out;
+}
+
+namespace {
 
 // contact_report's answer for a finished report: the same keys, each one
 // the row's optional.

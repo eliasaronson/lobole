@@ -7508,6 +7508,17 @@ bool IsRequirementsMethod(const std::string& method) {
   return false;
 }
 
+RequirementStanding StandingOf(ui::AppState& state, const req::Requirement& r) {
+  RequirementStanding out;
+  std::string why;
+  const uint64_t hash = CurrentHash(state, r, why);
+  out.state = req::StateOf(r, why, hash);
+  out.note = NoteFor(r, out.state, why);
+  if (out.note.empty())
+    out.note = r.evidence.error;
+  return out;
+}
+
 json RequirementRows(ui::AppState& state) { return RowsJson(state, nullptr); }
 
 namespace testing {
