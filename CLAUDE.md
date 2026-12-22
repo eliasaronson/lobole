@@ -377,7 +377,7 @@ device-lost/OOB bugs; docs/rendering/gpu-debugging.md#validation-layers).
 layers, above) and "what did this frame actually draw" (a RenderDoc capture:
 `nix-shell -p renderdoc --run qrenderdoc`, launch `build/lobole` from inside
 nix-shell). docs/rendering/gpu-debugging.md says which answers which and what
-to look at; neither reports device memory, which nothing does yet.
+to look at; `frame_stats` reports device memory.
 
 ## Reading the code
 

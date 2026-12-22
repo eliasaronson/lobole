@@ -997,6 +997,25 @@ struct FrameSwapchain {
 };
 LOBOLE_RESULT(FrameSwapchain, images, present_mode)
 
+// One device memory heap (docs/rendering/gpu-debugging.md#device-memory).
+// budget_mb and usage_mb only where the device reports them.
+struct FrameMemoryHeap {
+  int heap;
+  bool device_local;
+  double size_mb;
+  std::optional<double> budget_mb;
+  std::optional<double> usage_mb;
+};
+LOBOLE_RESULT(FrameMemoryHeap, heap, device_local, size_mb, budget_mb, usage_mb)
+
+// The device's memory now: `budget` false = no VK_EXT_memory_budget, so the
+// heaps carry their sizes only.
+struct FrameMemory {
+  bool budget;
+  std::vector<FrameMemoryHeap> heaps;
+};
+LOBOLE_RESULT(FrameMemory, budget, heaps)
+
 // Three answers in one: {reset, note} after a reset; offscreen {mode,
 // renders, gpu, note}; a windowed frame loop's measurement, the rest.
 struct FrameStatsAnswer {
@@ -1023,11 +1042,12 @@ struct FrameStatsAnswer {
   std::optional<bool> worst_idle;
   std::optional<FrameSwapchain> swapchain;
   std::optional<bool> hud;
+  std::optional<FrameMemory> memory;
 };
 LOBOLE_RESULT(FrameStatsAnswer, reset, note, mode, renders, gpu, frames,
               total_frames, fps, avg_ms, p50_ms, p95_ms, max_ms, phases_ms,
               cpu_ms, display_ms, idle_frames, drawn_frames, wake, wake_age_s,
-              worst_phases_ms, worst_idle, swapchain, hud)
+              worst_phases_ms, worst_idle, swapchain, hud, memory)
 
 // --- render_still ----------------------------------------------------------
 

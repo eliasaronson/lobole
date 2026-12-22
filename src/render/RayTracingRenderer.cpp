@@ -454,6 +454,7 @@ bool RayTracingRenderer::CreateRTPipeline() {
   vkDestroyShaderModule(m_device, shadowMissModule, nullptr);
   vkDestroyShaderModule(m_device, sectionAnyHitModule, nullptr);
 
+  vkutil::NameObject(m_device, m_rtPipeline, "path tracer");
   LOG_INFO("Ray Tracing: RT pipeline created successfully");
   return true;
 }
@@ -499,6 +500,8 @@ bool RayTracingRenderer::CreateShaderBindingTable() {
                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                    m_shaderBindingTableMemory);
+  vkutil::NameObject(m_device, m_shaderBindingTableBuffer,
+                     "path tracer: shader binding table");
 
   // Map and fill SBT buffer
   void* sbtData;
@@ -593,6 +596,7 @@ RTArena::Range RayTracingRenderer::Carve(RTArena& arena, VkDeviceSize size,
   RTArena::Block block;
   block.size = std::max(kArenaBlock, size);
   block.buffer = CreateBuffer(block.size, usage, properties, block.memory);
+  vkutil::NameObject(m_device, block.buffer, "path tracer: arena block");
   block.address = GetBufferDeviceAddress(block.buffer);
   if (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     vkMapMemory(m_device, block.memory, 0, block.size, 0, &block.mapped);
@@ -971,6 +975,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   viewInfo.subresourceRange.levelCount = 1;
   viewInfo.subresourceRange.layerCount = 1;
   vkCreateImageView(m_device, &viewInfo, nullptr, &m_stillImageView);
+  vkutil::NameObject(m_device, m_stillImage, "path tracer: accumulation");
 
   // --- Outline G-buffer ---
   m_stillOutlines = desc.outlines;
@@ -1024,6 +1029,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
     auxView.image = m_auxImage;
     auxView.format = VK_FORMAT_R32G32B32A32_UINT;
     vkCreateImageView(m_device, &auxView, nullptr, &m_auxImageView);
+    vkutil::NameObject(m_device, m_auxImage, "path tracer: outline G-buffer");
   }
 
   // --- Camera + light UBO ---
@@ -1069,6 +1075,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   m_stillUBO =
       CreateBuffer(sizeof(RTUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                    hostVisible, m_stillUBOMemory);
+  vkutil::NameObject(m_device, m_stillUBO, "path tracer: camera and lights");
   void* ubomap = nullptr;
   vkMapMemory(m_device, m_stillUBOMemory, 0, sizeof(RTUniforms), 0, &ubomap);
   memcpy(ubomap, &u, sizeof(RTUniforms));
@@ -1090,6 +1097,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   VkDeviceSize geomSize = geomInfos.size() * sizeof(GeometryInfoGPU);
   m_stillGeomInfo = CreateBuffer(geomSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  hostVisible, m_stillGeomInfoMemory);
+  vkutil::NameObject(m_device, m_stillGeomInfo, "path tracer: bodies");
   void* gmap = nullptr;
   vkMapMemory(m_device, m_stillGeomInfoMemory, 0, geomSize, 0, &gmap);
   memcpy(gmap, geomInfos.data(), static_cast<size_t>(geomSize));
@@ -1108,6 +1116,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   VkDeviceSize matSize = mats.size() * sizeof(RTMaterial);
   m_stillMaterials = CreateBuffer(matSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   hostVisible, m_stillMaterialsMemory);
+  vkutil::NameObject(m_device, m_stillMaterials, "path tracer: materials");
   void* mmap = nullptr;
   vkMapMemory(m_device, m_stillMaterialsMemory, 0, matSize, 0, &mmap);
   memcpy(mmap, mats.data(), static_cast<size_t>(matSize));
@@ -1249,6 +1258,7 @@ bool RayTracingRenderer::RenderBatch(uint32_t firstSample,
     return false;
 
   VkCommandBuffer cb = vkutil::BeginSingleTimeCommands(m_device, m_commandPool);
+  vkutil::CmdLabel label(cb, "path tracer: samples");
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_rtPipeline);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR,
                           m_rtPipelineLayout, 0, 1, &m_rtDescriptorSet, 0,
@@ -1279,6 +1289,7 @@ bool RayTracingRenderer::RenderBatch(uint32_t firstSample,
                            nullptr, 0, nullptr, 1, &barrier);
     }
   }
+  label.End();
   vkutil::EndSingleTimeCommands(m_device, m_commandPool, m_graphicsQueue, cb);
   return true;
 }
@@ -1738,6 +1749,7 @@ bool RayTracingRenderer::CreateTopLevelAS() {
   createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
   m_rtFunctions.vkCreateAccelerationStructureKHR(m_device, &createInfo, nullptr,
                                                  &m_topLevelAS.handle);
+  vkutil::NameObject(m_device, m_topLevelAS.handle, "path tracer: scene");
 
   VkDeviceMemory scratchMem = VK_NULL_HANDLE;
   VkBuffer scratch =

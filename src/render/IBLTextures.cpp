@@ -270,6 +270,11 @@ bool IBLTextures::Upload(VkDevice device, VkPhysicalDevice physicalDevice,
                    m_brdf.memory, m_brdf.view))
     return false;
 
+  vkutil::NameObject(device, m_environment.image, "IBL: environment");
+  vkutil::NameObject(device, m_irradiance.image, "IBL: irradiance");
+  vkutil::NameObject(device, m_prefilter.image, "IBL: prefiltered");
+  vkutil::NameObject(device, m_brdf.image, "IBL: BRDF table");
+  vkutil::NameObject(device, m_envTable, "IBL: environment draw table");
   m_ready = true;
   LOG_INFO("IBL: textures uploaded ({} prefilter mips)", m_prefilterMips);
   return true;

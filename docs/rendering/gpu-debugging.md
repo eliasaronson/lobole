@@ -9,8 +9,10 @@ lost:
 | **What did this frame actually draw?** The pass ran, the API was used legally, and the picture is still wrong. | a frame capture (RenderDoc) |
 
 Neither measures time — that is the frame-time instrument
-([frame-pacing.md](frame-pacing.md)) — and neither reports device memory,
-which nothing in the app does yet.
+([frame-pacing.md](frame-pacing.md)) — nor memory, which the app
+[reports itself](#device-memory), as it does what the driver says when
+[the device is lost](#a-lost-device). Both name our objects and passes by
+[names the app gives them](#names-and-labels).
 
 ## Validation layers
 
@@ -45,10 +47,58 @@ buffer, so a per-frame UBO shared between two frames in flight is invisible
 to it; that class is prevented structurally
 ([frame-pacing.md#frames-in-flight](frame-pacing.md#frames-in-flight)).
 
+### Names and labels
+
+`VK_EXT_debug_utils` is on wherever the loader has it, so a validation message
+says `"mesh: bodies with a finish"` instead of a handle, and a capture's event
+list has our passes. `vkutil::NameObject` names an object where it is made:
+the pipelines, the render targets, the environment's maps, the uniform and
+material buffers, the buffer pool's blocks, the path tracer's scene.
+`vkutil::CmdLabel` labels what is recorded during its scope: `shadow map`,
+`ambient occlusion`, each scene renderer under its name in `kRows`
+(`RenderLabelled`, `main.cpp`), `interface`, and the still's
+`path tracer: samples`. A new pipeline or pass gets one of each; a command
+buffer that ends before the label's scope does calls `End()` first.
+
+Without the extension each is a branch on a null pointer. With it and no tool
+listening they cost nothing that shows: a `--headless` frame of the chess set
+took 2.17 ms with them and 2.11 without, one of the Formula Student car (4245
+bodies) 12.1 and 12.7, which is the spread between runs.
+
 CPU-side memory errors are a different tool: `tools/run-sanitized-app.sh`
 runs the windowed app under ASan + UBSan (build `build-asan` with
 `-DENABLE_SANITIZERS=ON` first). It sees host allocations and does **not**
 see GPU memory.
+
+## Device memory
+
+`frame_stats` answers `memory` in every mode: each heap's `size_mb`, whether it
+is `device_local`, and, where the device has `VK_EXT_memory_budget`, this
+process's `usage_mb` and the `budget_mb` the driver would let it have now,
+which shrinks as other programs take theirs. Without the extension `budget` is
+false and the two are absent, never zero.
+
+The same goes to the log as one line (`GPU memory: heap 0 (device-local) 812 of
+7552 MB budget used, ...`) when an allocation fails (`vkutil::CreateBuffer`,
+`AllocateImageMemory`, the buffer pool's blocks) and when the device is lost.
+`src/render/GpuDiagnostics.h` asks; its answers are plain data, so neither the
+RPC layer nor a test sees Vulkan.
+
+## A lost device
+
+`VK_ERROR_DEVICE_LOST` only says where the loss was noticed, often long after
+the fault. `ui::MarkDeviceLost` therefore asks the driver what happened
+(`gpudiag::DescribeLoss`) while the device still exists: with
+`VK_EXT_device_fault`, its description, the addresses it faulted at and the
+vendor's own codes. All of it is logged, with the memory line, so the
+[report folder's](../architecture.md#crashes-and-stalls) `session.log` has it,
+and the first line is part of the report's reason. NVIDIA's driver has the
+extension; Intel's and lavapipe do not, and the log then says that there was
+nobody to ask. A loss injected with `debug_fault` has no fault, and says so.
+
+An address in a fault is a device address: the path tracer's buffers are the
+only ones that take theirs. For anything else the next step is the
+validation layer, with [names](#names-and-labels).
 
 ## Frame capture — what the frame actually drew
 

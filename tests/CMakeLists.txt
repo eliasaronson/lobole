@@ -321,6 +321,7 @@ add_executable(designer_tests
     test_id_slots.cpp
     test_still_outlines.cpp
     test_watchdog.cpp
+    test_gpu_diagnostics.cpp
     test_ibl.cpp
     test_fem.cpp
     test_fem_loads.cpp

@@ -148,6 +148,14 @@ def one(binary, mode, how):
         copy = os.path.join(lost[0]["path"], "autosave", slot)
         expect(os.path.exists(copy) and "BeforeTheLoss" in read(copy),
                "the report holds the autosave")
+        # What the driver could say, and how full the heaps were
+        # (docs/rendering/gpu-debugging.md#a-lost-device). A loss on purpose
+        # has no fault to ask for, and says so rather than ask.
+        expect("GPU fault: not asked" in why,
+               f"the reason says what the driver was asked: {why}")
+        log = read(os.path.join(lost[0]["path"], "session.log"))
+        expect("GPU memory:" in log,
+               "the report's log has the memory at the loss")
         expect(app.proc.poll() is None, "the process is alive")
 
         app.proc.send_signal(signal.SIGTERM)

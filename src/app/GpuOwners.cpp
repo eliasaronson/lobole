@@ -17,6 +17,7 @@
 #include "core/io/CrashReports.h"
 #include "render/FieldRenderer.h"
 #include "render/FramesInFlight.h"
+#include "render/GpuDiagnostics.h"
 #include "render/IBL.h"
 #include "render/IBLTextures.h"
 #include "render/MeshRenderer.h"
@@ -168,6 +169,7 @@ static void RegisterSceneRenderers() {
       LOG_DEBUG("scene renderer {} is not drawn: its row failed", name);
       continue;
     }
+    r->SetDebugName(name + 2); // "MeshRenderer", without the "g_"
     g_Scene.push_back(r);
   }
 }
@@ -341,6 +343,15 @@ static void CreateInstance(std::vector<const char*> instance_extensions) {
     }
 #endif
 
+    // Object names and command labels (docs/rendering/gpu-debugging.md
+    // #names-and-labels), for the validation layer's messages and a
+    // capture's event list. The loader offers it whether or not anything
+    // reads it.
+    const bool debugUtils =
+        IsExtensionAvailable(properties, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (debugUtils)
+      instance_extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
 #ifdef APP_USE_VULKAN_DEBUG_REPORT
     const char* layers[] = {"VK_LAYER_KHRONOS_validation"};
     create_info.enabledLayerCount = 1;
@@ -365,6 +376,7 @@ static void CreateInstance(std::vector<const char*> instance_extensions) {
                      ? "No Vulkan driver loaded: the loader found no driver "
                        "(ICD) for this machine's GPU, or none that works."
                      : "");
+    vkutil::LoadDebugUtils(debugUtils ? g_Instance : VK_NULL_HANDLE);
 
 #ifdef APP_USE_VULKAN_DEBUG_REPORT
     auto f_vkCreateDebugReportCallbackEXT =
@@ -562,6 +574,20 @@ static void CreateDevice(bool wsi) {
     if (IsExtensionAvailable(properties, "VK_KHR_portability_subset"))
       device_extensions.push_back("VK_KHR_portability_subset");
 
+    // Diagnostics (render/GpuDiagnostics.h), each only where the device has
+    // it: how full the heaps are, and what the driver says about a loss.
+    gpudiag::Capabilities diag;
+    diag.memoryBudget =
+        IsExtensionAvailable(properties, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (diag.memoryBudget)
+      device_extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+#ifdef VK_EXT_device_fault
+    const bool hasFaultExt =
+        IsExtensionAvailable(properties, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+#else
+    const bool hasFaultExt = false;
+#endif
+
     const float queue_priority[] = {1.0f};
     VkDeviceQueueCreateInfo queue_info[1] = {};
     queue_info[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -583,6 +609,10 @@ static void CreateDevice(bool wsi) {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{};
     asFeatures.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+#ifdef VK_EXT_device_fault
+    VkPhysicalDeviceFaultFeaturesEXT faultFeatures{};
+    faultFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+#endif
 
     // Chain only the structs whose extension the device has: MoltenVK has
     // none of the ray tracing ones, and a struct for an extension the device
@@ -607,6 +637,12 @@ static void CreateDevice(bool wsi) {
         asFeatures.pNext = featureChain;
         featureChain = &asFeatures;
       }
+#ifdef VK_EXT_device_fault
+      if (hasFaultExt) {
+        faultFeatures.pNext = featureChain;
+        featureChain = &faultFeatures;
+      }
+#endif
       return featureChain;
     };
 
@@ -630,6 +666,16 @@ static void CreateDevice(bool wsi) {
     asFeatures.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     asFeatures.accelerationStructure = hasAs;
+#ifdef VK_EXT_device_fault
+    // The fault's description and addresses; never the vendor's binary dump,
+    // which is for the vendor's tools.
+    diag.deviceFault = hasFaultExt && faultFeatures.deviceFault;
+    faultFeatures = {};
+    faultFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    faultFeatures.deviceFault = diag.deviceFault ? VK_TRUE : VK_FALSE;
+    if (diag.deviceFault)
+      device_extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+#endif
     void* featureChain = chain();
 
     // The OutlineRenderer wireframe pipeline draws with VK_POLYGON_MODE_LINE,
@@ -669,6 +715,11 @@ static void CreateDevice(bool wsi) {
       g_Device = VK_NULL_HANDLE;
     CheckStartup(startup::step::kDevice, err);
     vkGetDeviceQueue(g_Device, g_QueueFamily, 0, &g_Queue);
+    gpudiag::Attach(g_PhysicalDevice, g_Device, diag);
+    LOG_INFO("Rendering: memory budget {}, device fault {}",
+             diag.memoryBudget ? "reported" : "not reported",
+             diag.deviceFault ? "reported" : "not reported");
+    vkutil::NameObject(g_Device, g_Queue, "the graphics queue");
   }
 
   // Create Descriptor Pool
@@ -703,6 +754,7 @@ static void CreateDevice(bool wsi) {
 }
 
 static void DestroyDevice() {
+  gpudiag::Detach();
   if (g_Device != VK_NULL_HANDLE) {
     // On a lost device this returns VK_ERROR_DEVICE_LOST in finite time
     // (the spec's Lost Device section), and destroying is still valid.
@@ -798,6 +850,7 @@ void SetupDepthBuffer(ImGui_ImplVulkanH_Window* wd) {
   img.tiling = VK_IMAGE_TILING_OPTIMAL;
   img.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
   vkCreateImage(g_Device, &img, g_Allocator, &g_DepthImage);
+  vkutil::NameObject(g_Device, g_DepthImage, "window: depth");
   vkutil::AllocateImageMemory(g_Device, g_PhysicalDevice, g_DepthImage,
                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                               g_DepthMemory);
@@ -821,6 +874,8 @@ void SetupDepthBuffer(ImGui_ImplVulkanH_Window* wd) {
     cimg.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                  VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
     vkCreateImage(g_Device, &cimg, g_Allocator, &g_MsaaColorImage);
+    vkutil::NameObject(g_Device, g_MsaaColorImage,
+                       "window: multisampled colour");
     vkutil::AllocateImageMemory(g_Device, g_PhysicalDevice, g_MsaaColorImage,
                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                 g_MsaaColorMemory);
@@ -1569,6 +1624,7 @@ void DestroyInstance() {
   f_vkDestroyDebugReportCallbackEXT(g_Instance, g_DebugReport, g_Allocator);
   g_DebugReport = VK_NULL_HANDLE;
 #endif
+  vkutil::LoadDebugUtils(VK_NULL_HANDLE);
   vkDestroyInstance(g_Instance, g_Allocator);
   g_Instance = VK_NULL_HANDLE;
 }

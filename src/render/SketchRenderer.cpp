@@ -239,6 +239,9 @@ bool SketchRenderer::CreatePipelines() {
                    false, m_quadPipeline) &&
       makePipeline(stages, &vertexInput, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, false,
                    m_gizmoPipeline, /*depthTest=*/false); // A2.5 on-top gizmo
+  vkutil::NameObject(m_device, m_linePipeline, "sketch: lines");
+  vkutil::NameObject(m_device, m_quadPipeline, "sketch: quads");
+  vkutil::NameObject(m_device, m_gizmoPipeline, "sketch: gizmo");
 
   // Screen-space-expanded primitive pipeline (thick AA lines + point dots).
   VkShaderModule primVert =

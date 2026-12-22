@@ -236,6 +236,14 @@ static SceneView LiveSceneView(uint32_t fbW, uint32_t fbH) {
                               : glm::mat4(1.0f));
 }
 
+// One scene renderer's draws, under its name in a capture's event list
+// (docs/rendering/gpu-debugging.md#names-and-labels).
+static void RenderLabelled(SceneRenderer* r, VkCommandBuffer cb, uint32_t frame,
+                           const SceneView& view) {
+  const vkutil::CmdLabel label(cb, r->DebugName());
+  r->Render(cb, frame, view);
+}
+
 // Scene prepasses recorded before the main render pass begins: the S1
 // key-light shadow map and the S2 SSAO prepass+AO+blur chain, for the main
 // pass that will draw `view`. Shared by FrameRender and CaptureScreenshot so
@@ -259,6 +267,7 @@ static void RecordScenePrepasses(VkCommandBuffer cb, uint32_t currentFrame,
   if (g_ShadowRenderer) {
     g_MeshRenderer->SetShadowsEnabled(g_App.showShadows);
     if (g_App.showShadows) {
+      const vkutil::CmdLabel label(cb, "shadow map");
       g_ShadowRenderer->RecordShadowPass(cb, *g_MeshRenderer, view);
       g_MeshRenderer->SetShadowState(g_ShadowRenderer->LightViewProj(),
                                      g_ShadowRenderer->TexelWorldSize(),
@@ -270,6 +279,7 @@ static void RecordScenePrepasses(VkCommandBuffer cb, uint32_t currentFrame,
   if (g_SSAORenderer) {
     g_MeshRenderer->SetAOEnabled(g_App.showAmbientOcclusion);
     if (g_App.showAmbientOcclusion) {
+      const vkutil::CmdLabel label(cb, "ambient occlusion");
       g_SSAORenderer->RecordSSAOPasses(cb, currentFrame, *g_MeshRenderer, view);
       g_MeshRenderer->SetAOState(g_SSAORenderer->InvFullResolution());
     }
@@ -336,13 +346,13 @@ struct RasterTarget {
 // the model so the depth test hides what is behind it, and under the edges.
 static void RecordModel(VkCommandBuffer cb, uint32_t frame,
                         const SceneView& view) {
-  g_MeshRenderer->Render(cb, frame, view);
+  RenderLabelled(g_MeshRenderer.get(), cb, frame, view);
   if (g_FieldRenderer)
-    g_FieldRenderer->Render(cb, frame, view);
+    RenderLabelled(g_FieldRenderer.get(), cb, frame, view);
   if (g_UnderlayRenderer)
-    g_UnderlayRenderer->Render(cb, frame, view);
+    RenderLabelled(g_UnderlayRenderer.get(), cb, frame, view);
   if (g_OutlineRenderer)
-    g_OutlineRenderer->Render(cb, frame, view);
+    RenderLabelled(g_OutlineRenderer.get(), cb, frame, view);
 }
 
 // How a capture draws its edges: whether at all, and the wireframe's width
@@ -872,9 +882,12 @@ static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
 
   // 3D scene first, UI on top
   for (SceneRenderer* r : g_Scene)
-    r->Render(fd->CommandBuffer, wd->FrameIndex, view);
+    RenderLabelled(r, fd->CommandBuffer, wd->FrameIndex, view);
 
-  ImGui_ImplVulkan_RenderDrawData(draw_data, fd->CommandBuffer);
+  {
+    const vkutil::CmdLabel label(fd->CommandBuffer, "interface");
+    ImGui_ImplVulkan_RenderDrawData(draw_data, fd->CommandBuffer);
+  }
 
   vkCmdEndRenderPass(fd->CommandBuffer);
   g_GpuTimer.Write(fd->CommandBuffer, wd->FrameIndex,
@@ -997,7 +1010,7 @@ static bool CaptureForTestEngine(ImGuiID /*viewport*/, int x, int y, int w,
             wd->SurfaceFormat.format, s_CaptureW, s_CaptureH, wd->ClearValue,
             [&](VkCommandBuffer cb) {
               for (SceneRenderer* r : g_Scene)
-                r->Render(cb, wd->FrameIndex, view);
+                RenderLabelled(r, cb, wd->FrameIndex, view);
               ImGui_ImplVulkan_RenderDrawData(drawData, cb);
             },
             /*outputPath=*/"", &error, g_MSAASamples,
@@ -1644,7 +1657,7 @@ static int RunHeadless(const CommandLineArgs& args) {
           kOffFormat, kOffW, kOffH, clear,
           [&](VkCommandBuffer cb) {
             for (SceneRenderer* r : g_Scene)
-              r->Render(cb, 0, view);
+              RenderLabelled(r, cb, 0, view);
             g_GpuTimer.Write(cb, kTimerSlot,
                              render::GpuTimer::Point::AfterMain);
           },
@@ -1818,7 +1831,7 @@ static int RunHeadless(const CommandLineArgs& args) {
             // mode, so a capture is the viewport, full frame. Which also
             // makes `main` here the SCENE's cost, with no interface over it.
             for (SceneRenderer* r : g_Scene)
-              r->Render(cb, 0, view);
+              RenderLabelled(r, cb, 0, view);
             g_GpuTimer.Write(cb, kTimerSlot,
                              render::GpuTimer::Point::AfterMain);
           },
@@ -2821,7 +2834,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
             wd->SurfaceFormat.format, W, H, wd->ClearValue,
             [&](VkCommandBuffer cb) {
               for (SceneRenderer* r : g_Scene)
-                r->Render(cb, wd->FrameIndex, view);
+                RenderLabelled(r, cb, wd->FrameIndex, view);
             },
             /*outputPath=*/"", nullptr, g_MSAASamples,
             [&](VkCommandBuffer cb) {
@@ -3574,7 +3587,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
             static_cast<uint32_t>(wd->Height), wd->ClearValue,
             [&](VkCommandBuffer cb) {
               for (SceneRenderer* r : g_Scene)
-                r->Render(cb, wd->FrameIndex, view);
+                RenderLabelled(r, cb, wd->FrameIndex, view);
               ImGui_ImplVulkan_RenderDrawData(draw_data, cb);
             },
             shotPath, &shotError, g_MSAASamples,

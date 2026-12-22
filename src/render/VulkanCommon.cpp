@@ -5,6 +5,7 @@
 
 #include "common/Logger.h"
 #include "common/RuntimePaths.h"
+#include "render/GpuDiagnostics.h"
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,7 @@ uint32_t FindMemoryType(VkPhysicalDevice physicalDevice, uint32_t typeFilter,
   }
   LOG_ERROR("Vulkan: no memory type matches filter {:#x} with properties {:#x}",
             typeFilter, static_cast<uint32_t>(props));
+  gpudiag::LogMemory("Vulkan: no memory type");
   return kNoMemoryType;
 }
 
@@ -79,6 +81,7 @@ bool CreateBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
     LOG_ERROR("Vulkan: vkAllocateMemory failed for {} bytes (this process has "
               "made {} device allocations; the limit is a device property)",
               req.size, g_deviceAllocations.load());
+    gpudiag::LogMemory("Vulkan: buffer allocation failed");
     vkDestroyBuffer(device, buffer, nullptr);
     buffer = VK_NULL_HANDLE;
     memory = VK_NULL_HANDLE;
@@ -167,6 +170,7 @@ bool AllocateImageMemory(VkDevice device, VkPhysicalDevice physicalDevice,
               "process has made {} device allocations; the limit is a device "
               "property)",
               req.size, g_deviceAllocations.load());
+    gpudiag::LogMemory("Vulkan: image allocation failed");
     memory = VK_NULL_HANDLE;
     return false;
   }
@@ -208,6 +212,59 @@ VkResult NoteResult(VkResult result) {
   if (result == VK_ERROR_DEVICE_LOST && !g_deviceLost.exchange(true))
     LOG_ERROR("Vulkan: VK_ERROR_DEVICE_LOST in a one-shot submit");
   return result;
+}
+
+namespace {
+PFN_vkSetDebugUtilsObjectNameEXT g_setName = nullptr;
+PFN_vkCmdBeginDebugUtilsLabelEXT g_beginLabel = nullptr;
+PFN_vkCmdEndDebugUtilsLabelEXT g_endLabel = nullptr;
+} // namespace
+
+void LoadDebugUtils(VkInstance instance) {
+  if (instance == VK_NULL_HANDLE) {
+    g_setName = nullptr;
+    g_beginLabel = nullptr;
+    g_endLabel = nullptr;
+    return;
+  }
+  g_setName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
+      vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT"));
+  g_beginLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+      vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelEXT"));
+  g_endLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+      vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT"));
+  // Both halves of a label or neither: a begin with no end is invalid.
+  if (g_beginLabel == nullptr || g_endLabel == nullptr)
+    g_beginLabel = nullptr, g_endLabel = nullptr;
+}
+
+bool DebugUtilsOn() { return g_setName != nullptr; }
+
+void SetObjectName(VkDevice device, VkObjectType type, uint64_t handle,
+                   const char* name) {
+  if (g_setName == nullptr || device == VK_NULL_HANDLE || handle == 0)
+    return;
+  VkDebugUtilsObjectNameInfoEXT info{
+      VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT};
+  info.objectType = type;
+  info.objectHandle = handle;
+  info.pObjectName = name;
+  (void)g_setName(device, &info);
+}
+
+CmdLabel::CmdLabel(VkCommandBuffer cb, const char* name) {
+  if (g_beginLabel == nullptr || cb == VK_NULL_HANDLE)
+    return;
+  VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+  label.pLabelName = name;
+  g_beginLabel(cb, &label);
+  m_cb = cb;
+}
+
+void CmdLabel::End() {
+  if (m_cb != VK_NULL_HANDLE && g_endLabel != nullptr)
+    g_endLabel(m_cb);
+  m_cb = VK_NULL_HANDLE;
 }
 
 bool DeviceLostSeen() { return g_deviceLost.load(); }
@@ -469,9 +526,13 @@ uint32_t BufferPool::NewBlock(VkDeviceSize size, uint32_t typeIndex,
     LOG_ERROR("Vulkan: a {} byte buffer block could not be allocated (this "
               "process has made {} device allocations)",
               size, g_deviceAllocations.load());
+    gpudiag::LogMemory("Vulkan: buffer block allocation failed");
     return UINT32_MAX;
   }
   g_deviceAllocations.fetch_add(1, std::memory_order_relaxed);
+  NameObject(m_device, block.memory,
+             hostVisible ? "buffer pool block (host-visible)"
+                         : "buffer pool block (device-local)");
   if (hostVisible && vkMapMemory(m_device, block.memory, 0, VK_WHOLE_SIZE, 0,
                                  &block.mapped) != VK_SUCCESS) {
     vkFreeMemory(m_device, block.memory, nullptr);

@@ -57,6 +57,7 @@
 #include "core/io/Serialization.h"
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
+#include "render/GpuDiagnostics.h"
 #include "render/IBLTextures.h"
 #include "render/MeshRenderer.h"
 #include "render/OutlineRenderer.h"
@@ -644,17 +645,28 @@ void ReleaseGpuProjection(AppState& state) {
   ForgetGpuProjection(state, {});
 }
 
-void MarkDeviceLost(AppState& state, const std::string& where) {
+namespace {
+void MarkLost(AppState& state, const std::string& where, bool injected) {
   if (state.renderer.lost)
     return;
   state.renderer.lost = true;
   state.renderer.lostReason = "VK_ERROR_DEVICE_LOST " + where;
   LOG_ERROR("Rendering: the graphics device was lost ({})",
             state.renderer.lostReason);
+  // What the driver says went wrong, and how full the heaps were, while the
+  // device still exists to be asked: into the log, so the report folder's
+  // session.log has it, and its summary into the reason the report and the
+  // refusals carry (docs/rendering/gpu-debugging.md#a-lost-device).
+  state.renderer.lostReason += "; " + gpudiag::DescribeLoss(injected);
+}
+} // namespace
+
+void MarkDeviceLost(AppState& state, const std::string& where) {
+  MarkLost(state, where, /*injected=*/false);
 }
 
 void InjectDeviceLoss(AppState& state, const std::string& who) {
-  MarkDeviceLost(state, "from " + who + ", on purpose");
+  MarkLost(state, "from " + who + ", on purpose", /*injected=*/true);
 }
 
 void EndRendersForRebuild(AppState& state) {

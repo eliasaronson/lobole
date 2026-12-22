@@ -1086,6 +1086,7 @@ set(app_sources
     src/app/StartupReport.cpp
     src/render/VulkanCommon.cpp
     src/render/GpuTimer.cpp
+    src/render/GpuDiagnostics.cpp
     src/app/CrashHandler.cpp
     src/app/ParentWatch.cpp
     src/app/StopSignal.cpp

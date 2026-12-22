@@ -201,6 +201,7 @@ bool StockRenderer::CreatePipeline() {
   info.subpass = 0;
   const bool ok = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info,
                                             nullptr, &m_pipeline) == VK_SUCCESS;
+  vkutil::NameObject(m_device, m_pipeline, "CAM stock");
   vkDestroyShaderModule(m_device, vert, nullptr);
   vkDestroyShaderModule(m_device, frag, nullptr);
   return ok;

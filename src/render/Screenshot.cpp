@@ -62,6 +62,7 @@ bool CaptureScreenshot(
     vkDestroyImage(device, image, nullptr);
     return fail("image memory allocation");
   }
+  vkutil::NameObject(device, image, "capture: colour");
   // AllocateImageMemory binds it: a second bind is VUID-vkBindImageMemory-
   // image-07460, which validation reported on every capture.
 
@@ -85,6 +86,7 @@ bool CaptureScreenshot(
   depthInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
   VkImage depthImage = VK_NULL_HANDLE;
   vkCreateImage(device, &depthInfo, nullptr, &depthImage);
+  vkutil::NameObject(device, depthImage, "capture: depth");
   VkDeviceMemory depthMemory = VK_NULL_HANDLE;
   vkutil::AllocateImageMemory(device, physicalDevice, depthImage,
                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, depthMemory);
@@ -114,6 +116,7 @@ bool CaptureScreenshot(
     cinfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                   VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
     vkCreateImage(device, &cinfo, nullptr, &msaaColorImage);
+    vkutil::NameObject(device, msaaColorImage, "capture: multisampled colour");
     vkutil::AllocateImageMemory(device, physicalDevice, msaaColorImage,
                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                 msaaColorMemory);

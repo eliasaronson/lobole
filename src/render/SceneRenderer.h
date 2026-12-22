@@ -89,4 +89,13 @@ public:
   // pending upload, a pass that runs once later) calls key.Unique().
   virtual void HashContent(render::FrameKey& key) const = 0;
   virtual void Shutdown() = 0;
+
+  // What a capture's event list and a validation message call this
+  // renderer's draws (vkutil::CmdLabel). Set where it is registered
+  // (RegisterSceneRenderers), from the same table.
+  const char* DebugName() const { return m_debugName; }
+  void SetDebugName(const char* name) { m_debugName = name; }
+
+private:
+  const char* m_debugName = "scene renderer";
 };

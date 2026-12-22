@@ -85,6 +85,7 @@
 #include "core/fem/Calculix.h" // FindCalculix, for ping's features
 #include "render/Camera.h"
 #include "render/FrameTimer.h"
+#include "render/GpuDiagnostics.h"
 #include "render/MeshRenderer.h"
 #include "render/RayTracingRenderer.h"
 #include "render/RenderSheet.h"
@@ -835,7 +836,11 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "renders are measured on their own; in --headless {renders:N} draws N "
      "frames back to back (saving nothing) and reports THOSE — which is how "
      "to measure a pass, since the encode between saved captures leaves the "
-     "GPU idle enough to drop its clocks.",
+     "GPU idle enough to drop its clocks. Both modes carry `memory`: each "
+     "device memory heap's size_mb, and its usage_mb and budget_mb where the "
+     "device reports them (VK_EXT_memory_budget; `budget` false where it "
+     "does not), read at the call "
+     "(docs/rendering/gpu-debugging.md#device-memory).",
      "hud?:bool, renders?:int, reset?:bool, window?:int>=1",
      remote::NeedsRenderer | remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::FrameStatsAnswer>()},
@@ -2044,6 +2049,25 @@ FrameGpu FrameGpuOf(const ui::AppState& state) {
   out.ssao_ms = state.gpuStats.ssaoMs;
   out.main_ms = state.gpuStats.mainMs;
   out.total_ms = state.gpuStats.totalMs;
+  return out;
+}
+
+// frame_stats' device memory, read now (render/GpuDiagnostics.h).
+FrameMemory FrameMemoryNow() {
+  const gpudiag::MemoryReport r = gpudiag::Memory();
+  FrameMemory out;
+  out.budget = r.budget;
+  constexpr double kMb = 1.0 / 1048576.0;
+  for (const gpudiag::Heap& h : r.heaps) {
+    FrameMemoryHeap& row = out.heaps.emplace_back();
+    row.heap = static_cast<int>(h.index);
+    row.device_local = h.deviceLocal;
+    row.size_mb = static_cast<double>(h.sizeBytes) * kMb;
+    if (r.budget) {
+      row.budget_mb = static_cast<double>(h.budgetBytes) * kMb;
+      row.usage_mb = static_cast<double>(h.usageBytes) * kMb;
+    }
+  }
   return out;
 }
 
@@ -3534,6 +3558,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       gpu.ssao_p50_ms = state.gpuStats.ssaoP50Ms;
       gpu.main_p50_ms = state.gpuStats.mainP50Ms;
       gpu.total_p50_ms = state.gpuStats.totalP50Ms;
+      out.memory = remote::FrameMemoryNow();
       out.note = "per-pass GPU time over the last renders; no frame loop, so "
                  "no fps or CPU phase split. `main` is the scene alone (no "
                  "interface is drawn) and carries no swapchain wait, which a "
@@ -3586,6 +3611,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     out.swapchain =
         remote::FrameSwapchain{state.swapchainImages, state.presentMode};
     out.hud = state.perfHudOpen;
+    out.memory = remote::FrameMemoryNow();
     return remote::Answer(out);
   }
   if (m == "get_settings") {

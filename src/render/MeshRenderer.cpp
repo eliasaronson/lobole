@@ -674,6 +674,7 @@ bool MeshRenderer::CreateFinishBuffer(uint32_t frame, size_t rows) {
     LOG_ERROR("MeshRenderer: no buffer for {} finishes", rows);
     return false;
   }
+  vkutil::NameObject(m_device, made.buffer, "mesh: finishes");
   void* mapped = nullptr;
   if (vkMapMemory(m_device, made.memory, 0, size, 0, &mapped) != VK_SUCCESS) {
     vkutil::DestroyBuffer(m_device, made.buffer, made.memory);
@@ -1181,6 +1182,9 @@ bool MeshRenderer::CreateGraphicsPipeline() {
     vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
     return false;
   }
+  vkutil::NameObject(m_device, m_graphicsPipeline, "mesh: bodies");
+  vkutil::NameObject(m_device, m_finishPipeline, "mesh: bodies with a finish");
+  vkutil::NameObject(m_device, m_ghostPipeline, "mesh: in-context ghosts");
 
   vkDestroyShaderModule(m_device, fragShaderModule, nullptr);
   vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
@@ -1203,6 +1207,8 @@ bool MeshRenderer::CreateUniformBuffers() {
                               m_uniformBuffers[i], m_uniformBuffersMemory[i])) {
       return false;
     }
+    vkutil::NameObject(m_device, m_uniformBuffers[i],
+                       "mesh: camera and lights");
 
     vkMapMemory(m_device, m_uniformBuffersMemory[i], 0, bufferSize, 0,
                 &m_uniformBuffersMapped[i]);

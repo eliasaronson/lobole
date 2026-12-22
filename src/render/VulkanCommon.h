@@ -311,6 +311,64 @@ private:
   bool m_failed = false;
 };
 
+// ---- Names and labels (VK_EXT_debug_utils) --------------------------------
+//
+// What the validation layer's messages and a RenderDoc capture call our
+// objects and passes (docs/rendering/gpu-debugging.md#names-and-labels).
+// The entry points come from the instance (LoadDebugUtils, at its creation;
+// VK_NULL_HANDLE clears them when it goes). Without VK_EXT_debug_utils every
+// call below is one branch on a null pointer and does nothing; with it, a
+// name is one driver call at creation and a label two per pass, which the
+// measurements in that section put out of sight of a frame's time.
+void LoadDebugUtils(VkInstance instance);
+[[nodiscard]] bool DebugUtilsOn();
+void SetObjectName(VkDevice device, VkObjectType type, uint64_t handle,
+                   const char* name);
+
+inline void NameObject(VkDevice d, VkBuffer h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_BUFFER, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkImage h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_IMAGE, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkImageView h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkDeviceMemory h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkPipeline h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_PIPELINE, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkRenderPass h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_RENDER_PASS, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkFramebuffer h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_FRAMEBUFFER, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkQueue h, const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_QUEUE, (uint64_t)h, n);
+}
+inline void NameObject(VkDevice d, VkAccelerationStructureKHR h,
+                       const char* n) {
+  SetObjectName(d, VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, (uint64_t)h, n);
+}
+
+// A labelled span of a command buffer, from construction to destruction:
+// what a capture's event list and a validation message's "in region" name.
+class CmdLabel {
+public:
+  CmdLabel(VkCommandBuffer cb, const char* name);
+  ~CmdLabel() { End(); }
+  // For a buffer that is ended before the label's scope is.
+  void End();
+  CmdLabel(const CmdLabel&) = delete;
+  CmdLabel& operator=(const CmdLabel&) = delete;
+
+private:
+  VkCommandBuffer m_cb = VK_NULL_HANDLE; // null: nothing was begun
+};
+
 // Whole-file read for SPIR-V. Empty on failure (logged) — callers check
 // `.empty()` rather than catching.
 std::vector<char> ReadFile(const std::string& path);

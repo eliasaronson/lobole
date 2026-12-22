@@ -360,6 +360,7 @@ bool OutlineRenderer::CreateOutlinePipeline() {
     vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
     return false;
   }
+  vkutil::NameObject(m_device, m_outlinePipeline, "outline: edges");
 
   vkDestroyShaderModule(m_device, fragShaderModule, nullptr);
   vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
@@ -540,6 +541,7 @@ bool OutlineRenderer::CreateWireframePipeline() {
     vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
     return false;
   }
+  vkutil::NameObject(m_device, m_wireframePipeline, "outline: wireframe");
 
   vkDestroyShaderModule(m_device, fragShaderModule, nullptr);
   vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
