@@ -363,6 +363,13 @@ add_executable(designer_tests
 target_link_libraries(designer_tests PRIVATE designer_app designer_core Catch2::Catch2WithMain)
 target_include_directories(designer_tests PRIVATE ${CMAKE_SOURCE_DIR}/src
                            ${CMAKE_CURRENT_SOURCE_DIR})
+# The sanitized test program outgrew the 2 GB its code can reach ("relocation
+# truncated to fit"), mostly on ASan's records of the test files' own constants:
+# 1.65 of the 4.2 MB of test_document.cpp.o. Those globals go unchecked; the
+# app's keep their redzones.
+if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(designer_tests PRIVATE "SHELL:--param asan-globals=0")
+endif()
 # The reader-fuzz budget per case is longer under the sanitizers
 # (docs/versioning/README.md#reader-fuzzing).
 if(ENABLE_SANITIZERS)
