@@ -53,15 +53,24 @@ namespace {
 
 // A route bundled with a route the assembly does not have is refused
 // (v293, docs/assemblies/routing.md#routes-keep-clear-of-each-other):
-// remove_route takes its id out of the others' lists.
-void CheckRouteBundles(const std::vector<Route>& routes) {
+// remove_route takes its id out of the others' lists. `files` are the
+// routes' own files by id, in a directory: the refusal names the route's, and
+// the index whose list the named one is missing from. In a single file the
+// caller's FileContext names it.
+void CheckRouteBundles(const std::vector<Route>& routes,
+                       const std::map<uint64_t, std::string>* files = nullptr) {
   for (const Route& r : routes)
     for (const uint64_t b : r.bundledWith)
       if (std::none_of(routes.begin(), routes.end(),
-                       [b](const Route& x) { return x.id == b; }))
-        throw std::runtime_error(
+                       [b](const Route& x) { return x.id == b; })) {
+        const std::string why =
             "route " + std::to_string(r.id) + ": `bundled_with` names route " +
-            std::to_string(b) + ", which the assembly does not have");
+            std::to_string(b) + ", which the assembly does not have";
+        if (files != nullptr)
+          readctx::Refuse(why + " (index.json `routes` does not list it)",
+                          files->at(r.id));
+        throw std::runtime_error(why);
+      }
 }
 
 // Path classification (F3): a project folder name (`.lob`, or the old
@@ -2042,7 +2051,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
           }
         asmDoc->GetRoutes().push_back(std::move(rt));
       }
-      CheckRouteBundles(asmDoc->GetRoutes());
+      CheckRouteBundles(asmDoc->GetRoutes(), &c.items);
     }
     // Openings (v283).
     convertAll("openings", "openings", "opening", [&](const json& j) {

@@ -1,0 +1,40 @@
+{
+  "bundled_with": [
+    2
+  ],
+  "clearance_mm": 5.0,
+  "id": 4,
+  "kind": "hose",
+  "name": "Return hose",
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Banjo",
+      "stop": {
+        "anchor": {
+          "frame": 1
+        },
+        "occurrence": 1
+      }
+    },
+    {
+      "id": 2,
+      "name": "Hinge",
+      "stop": {
+        "anchor": {
+          "frame": 2
+        },
+        "occurrence": 1
+      }
+    }
+  ],
+  "occurrence": 5,
+  "part_id": 6,
+  "section": {
+    "min_bend_radius_mm": 30.0,
+    "od_mm": 10.0,
+    "wall_mm": 2.0
+  },
+  "slack_pct": 15.0,
+  "type": "Route"
+}

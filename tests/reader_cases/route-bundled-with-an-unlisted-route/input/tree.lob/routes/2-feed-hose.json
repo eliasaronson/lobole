@@ -1,0 +1,38 @@
+{
+  "clearance_mm": 5.0,
+  "id": 2,
+  "kind": "hose",
+  "name": "Feed hose",
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Banjo",
+      "stop": {
+        "anchor": {
+          "frame": 1
+        },
+        "occurrence": 1
+      }
+    },
+    {
+      "id": 2,
+      "name": "Hinge",
+      "stop": {
+        "anchor": {
+          "frame": 2
+        },
+        "occurrence": 1
+      }
+    }
+  ],
+  "occurrence": 3,
+  "part_id": 4,
+  "priority": 2,
+  "section": {
+    "min_bend_radius_mm": 30.0,
+    "od_mm": 10.0,
+    "wall_mm": 2.0
+  },
+  "slack_pct": 15.0,
+  "type": "Route"
+}

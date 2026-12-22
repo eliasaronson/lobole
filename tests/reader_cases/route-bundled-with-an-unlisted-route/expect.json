@@ -1,0 +1,12 @@
+{
+  "expect": "refused",
+  "family": "assembly-dir",
+  "id": "assembly-dir/v293-route-bundle/index.json:drop_line:1",
+  "input": "tree.lob",
+  "message": [
+    "routes/4-return-hose.json",
+    "route 4: `bundled_with` names route 2",
+    "index.json `routes` does not list it"
+  ],
+  "seed": 0
+}
