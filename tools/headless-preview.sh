@@ -67,6 +67,18 @@ resolve_xvfb() {
   fi
 }
 
+# Whether pid $1 still runs. kill -0 also answers for a zombie, which holds
+# nothing and never goes where nobody reaps it: in a container whose first
+# process is not an init, every stopped instance stays one.
+running() {
+  kill -0 "$1" 2>/dev/null || return 1
+  [ -r /proc/self/stat ] || return 0 # macOS has no /proc
+  # Nothing to read: it was reaped since the line above.
+  case "$(sed 's/.*) //; s/ .*//' "/proc/$1/stat" 2>/dev/null)" in
+  "" | Z) return 1 ;;
+  esac
+}
+
 # Block until the remote answers ping, so callers know it's drivable. Given
 # the pid just launched, the answer must come from THAT process: a port handed
 # out earlier (worktree-build.sh prints one) can be taken by another instance
@@ -77,7 +89,7 @@ resolve_xvfb() {
 wait_ready() {
   local port="$1" want="${2:-}" i out got
   for i in $(seq 1 100); do
-    if [ -n "$want" ] && ! kill -0 "$want" 2>/dev/null; then
+    if [ -n "$want" ] && ! running "$want"; then
       echo "headless-preview: the instance for port $port exited before" \
         "answering (is the port taken?)" >&2
       return 1
@@ -248,12 +260,13 @@ print(json.load(open(sys.argv[1])).get("owner", ""))' "$reg" 2>/dev/null || true
   # not within the grace period.
   kill "$PID"
   for _ in $(seq 50); do
-    kill -0 "$PID" 2>/dev/null || break
+    running "$PID" || break
     sleep 0.2
   done
-  if kill -0 "$PID" 2>/dev/null; then
-    kill -KILL "$PID"
-    echo "headless-preview: $PID ignored SIGTERM for 10 s; killed it" >&2
+  if running "$PID"; then
+    if kill -KILL "$PID" 2>/dev/null; then
+      echo "headless-preview: $PID ignored SIGTERM for 10 s; killed it" >&2
+    fi
   fi
   echo "headless-preview: stopped $PID on port $PORT"
   [ "$(reg_pid "$ITS_REG")" = "$PID" ] && rm -f "$ITS_REG"

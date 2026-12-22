@@ -64,7 +64,13 @@ def alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    # A zombie answers too, and stays one where nobody reaps it: a CI
+    # container's first process is `tail`, not an init.
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(") ")[2][:1] != "Z"
+    except OSError:
+        return sys.platform != "linux"  # no /proc there; gone since on Linux
 
 
 # A client in `cwd`: reads get_state, then tries `method`. Prints what each
