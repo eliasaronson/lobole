@@ -518,15 +518,15 @@ def side_button_panel_x0(g):
 
 
 def side_button_tab(D, g, part="Side shutdown button tabs (frame weld-on)"):
-    """The left side shutdown button's tab, welded on the V in the main
-    hoop's plane: its face square to y, its two M5 holes behind the
-    firewall, so it crosses the firewall's plane (a notch round it there:
-    stage_controls.firewall_notches)."""
-    nm, near = "MH plane V L", (1153.0, 196.0, 700.0)
+    """The left side shutdown button's tab, welded on the inboard side of
+    the main hoop's leg (it leans 6 deg there): its face square to y, its
+    two M5 holes behind the firewall, so it crosses the firewall's plane (a
+    notch round it there: stage_controls.firewall_notches)."""
+    nm, near = "Main hoop", (1153.0, 272.0, 700.0)
     Q, _ = closest_on(member(g, nm), near)
     x_hole = side_button_panel_x0(g) + SIDE_BUTTON_EDGE
-    tb = tab(D, g, part, nm, near, (0, 1, 0), [-(x_hole - float(Q[0]))],
-             hole_a=(-12.0, 12.0), name="side button tab")
+    tb = tab(D, g, part, nm, near, (0, -1, 0), [x_hole - float(Q[0])],
+             hole_a=(-12.0, 12.0), name="side button tab", b_hint=(1, 0, 0))
     if abs(float(tb["holes"][0][0]) - x_hole) > 0.5:
         raise SystemExit(f"side button tab: its holes at x "
                          f"{tb['holes'][0][0]:.1f}, not {x_hole:.1f} (the "
@@ -2229,16 +2229,15 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
 
 # ---------------------------------------------------------------------------
 # the TSAL's place (EV 4.10.7: lower than the main hoop's highest point and
-# no lower than 75 mm under it, in the RPE, clear of the helmet): its lens's
-# axis TSAL_DX behind the hoop's plane (2 mm off the top bar's rear face)
-# and at TSAL_Y, its foot TSAL_BELOW_TOP under the hoop's highest point.
-# Found by EV 4.10.8's lines per direction over the places EV 4.10.7
-# allows (ahead of the bar 2-100 mm, behind it 2-25, y -20..-160, the lens
-# 8-22 tall and 14-32 across): behind the bar with a 20 mm lens the fewest
-# hidden directions (README, "The TSAL and EV 4.10.8's reading")
-TSAL_DX = 27.0     # the bar's radius 15, 2 mm, the lens's radius 10
-TSAL_Y = -90.0
-TSAL_BELOW_TOP = 75.0
+# no lower than 75 mm under it): a ring round the frame's post under the
+# hoop's top, its lens's top TSAL_LENS_BELOW under the hoop's axis (71 mm
+# under its highest point at the foot). Higher, the hoop's own bar hides the
+# lens 10-35 deg off its plane (100 directions at 20 mm); a wider lens is
+# hidden by the hoop's legs just outside the 10 deg its plane is excused (4
+# directions at 36 mm across)
+TSAL_LENS_BELOW = 41.0
+TSAL_LENS_H = 10.0
+TSAL_LENS_R = 17.0     # the post's 12.7, the LED strip, a 1.5 mm lens
 
 # the fans' finger guards (T 7.3.5: no 12 mm object through; the TSAC's
 # also keep EV 4.5.1's 6 mm probe off what is live under them): round
@@ -3896,10 +3895,11 @@ def safety(D, g):
             (GJ, (gx, yp + 22.0, gz), "plane", None, None),
             "the GND lead on its socket's terminal")
     # --- side shutdown buttons (T 11.4.3): behind the main hoop's legs, at
-    # about head height; left built, right mirrored. On the V in the hoop's
-    # plane, not on the leg: there the button stood 40 mm outside the RPE
-    # with the hoop alone to carry it (T 3.8.7), 50 mm further in it is
-    # inside and the leg ahead of it guards it ---------------------------
+    # about head height; left built, right mirrored. Inboard of the leg, the
+    # button's head inside the RPE (T 3.8.7: outboard of it stood 40 mm
+    # out, with the hoop alone to carry it) and the leg ahead of it guards
+    # it. (Until round 26 on the V in the hoop's plane, which now leans 29
+    # deg: a square tab met it on a corner.) ------------------------------
     SB = "Side shutdown button panel"
     D.part(SB, "aluminum_6061_t6", made("sheet", "3 mm 6061"), mirror=True,
            sheet={"material": "aluminum_6061_t6", "gauge": "3mm"})
@@ -3907,7 +3907,7 @@ def safety(D, g):
     D.part(TS_, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
     tb = side_button_tab(D, g, TS_)
-    yp = float(tb["o"][1])
+    yp = float(tb["o"][1]) - 3.0      # the panel on the tab's inboard face
     bx, bz = 1212.0, 700.0
     hs = [(float(h[0]), float(h[2])) for h in tb["holes"]]
     px0, px1, pz0, pz1 = side_button_panel_x0(g), 1245.0, 660.0, 740.0
@@ -3916,7 +3916,8 @@ def safety(D, g):
                      [(x - px0, z - pz0, HOLE["M5"]) for x, z in hs]
                      + [(bx - px0, bz - pz0, 22.3)]))
     for x, z in hs:
-        D.bolt((x, yp + 3.0, z), (0, -1, 0), 3.0 + tb["t"], both=True,
+        D.bolt((x, yp + 3.0 + tb["t"], z), (0, -1, 0), 3.0 + tb["t"],
+               both=True,
                why="side shutdown button panel to its tab")
     EB = "Shutdown button 45 mm (Eaton M22-PVT45P-MPI + M22-A + M22-K01)"
     D.part(EB, "plastic_white", bought(
@@ -3933,104 +3934,52 @@ def safety(D, g):
             "the button held in the panel by its M22-A adapter", mirror=True)
     out["side_buttons"] = [[bx, float(yp + 28.0), bz],
                            [bx, -float(yp + 28.0), bz]]
-    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, just BEHIND the main
-    # hoop's top bar on the right, at EV 4.10.7's lowest (its foot 75 mm
-    # under the hoop's highest point), carried from BELOW on an arm off the
-    # hoop's right leg. EV 4.10.8 read per direction (stage_systems,
-    # TSAL_*): no place EV 4.10.7 allows sees every direction. Ahead of the
-    # bar a line from the lens to an eye behind the car climbs no steeper
-    # than the RPE's top ahead of the hoop, so the bar (and the V and the
-    # braces under it) hide the rear diagonals; behind it the bar hides the
-    # forward diagonals on the far side and the V the near side's rear
-    # quarter (README, "The TSAL and EV 4.10.8's reading"). Nothing over
-    # the lens is wider than it (the cap is the lens's diameter): a line
-    # from the lens to an eye 1.6 m up only rises, so what holds it stays
-    # under it.
+    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, a ring round the post
+    # under the main hoop's top on the centreline (fs_frame: "MH top post").
+    # What carries the hoop's top runs down from it and hides a lamp beside
+    # it; the post inside the ring hides nothing of a lit face, and the
+    # rest of the frame leaves the post's foot UNDER the lamp, below every
+    # line from the lens to an eye 1.6 m up (README, "The TSAL and EV
+    # 4.10.8's reading"). Nothing over the lens is wider than it.
     TL = "TSAL"
-    D.part(TL, "petg", made("printed", "PETG cap and a 5 mm foot (two M4 "
-           "heat-set inserts from below, outside the lens), a 20 mm "
-           "polycarbonate tube lens; the LED board (red and green LEDs, EV "
-           "4.10.2/4.10.3) bought to the team's drawing"),
+    D.part(TL, "petg", made("printed", "PETG core and cap in two halves, a "
+           "34 mm polycarbonate ring lens in two halves; bonded round the "
+           "frame's post, two spiral retaining rings in the cap's grooves "
+           "and an M3 set screw on the post; the LED strip board (red and "
+           "green LEDs, EV 4.10.2/4.10.3) bought to the team's drawing"),
            print_process=("fdm", "petg"))
-    TT = "TSAL tab (frame weld-on)"
-    D.part(TT, "steel", made("sheet", "3 mm steel"),
-           sheet={"material": "steel", "gauge": "3mm"})
-    TA = "TSAL arm"
-    D.part(TA, "aluminum_6061_t6", made("machined", "6061-T6: an angle, a "
-           "flange on the hoop leg's tab and a 5 mm shelf under the lamp "
-           "(a hole for its lead); drawing"), drawing=True)
     xm, ztop = g.lay["x_mh"], g.lay["z_mh_top"]
     hoop_hi = ztop + member(g, "Main hoop")["od"] / 2.0
-    cap_h, lens_h, foot_h, lens_r = 3.0, 12.0, 5.0, 10.0
-    z0 = hoop_hi - TSAL_BELOW_TOP              # the foot's underside
-    lc = (xm + TSAL_DX, TSAL_Y)
-    # the tab on the hoop's right leg, facing aft, reaching inboard
-    tb = tab(D, g, TT, "Main hoop", (xm, -180.0, z0 - 44.0), (1, 0, 0),
-             [24.0, 44.0], hole_a=(0.0,), size="M5", name="TSAL tab",
-             b_hint=(0, 1, 0))
-    face = float(tb["o"][0])
-    hy = [float(h[1]) for h in tb["holes"]]
-    hz = [float(h[2]) for h in tb["holes"]]
-    ARM_T = 5.0
-    # the flange: on the tab's aft face, up to the shelf's underside
-    fy0, fy1 = min(hy) - 11.0, max(hy) + 11.0
-    fz0 = min(hz) - 11.0
-    D.body(TA, SH.rplate("flange", (face, fy0, fz0), (0, 1, 0), (0, 0, 1),
-                         rect(0, fy1 - fy0, 0, z0 - ARM_T - fz0), ARM_T,
-                         radii=[3.0, 3.0, 0.0, 0.0],
-                         holes=[(y_ - fy0, z_ - fz0, HOLE["M5"])
-                                for y_, z_ in zip(hy, hz)]))
-    # the shelf: from the flange's top aft under the lamp
-    sx0, sx1 = face, lc[0] + 18.0
-    sy0, sy1 = min(fy0, lc[1] - 18.0), max(fy1, lc[1] + 18.0)
-    scr = [(lc[0], lc[1] - 13.5), (lc[0], lc[1] + 13.5)]
-    # (its aft outboard corner cut on a diagonal from behind the flange to
-    # the lamp's outboard side: square, the corner stood 2.1 mm out of the
-    # RPE, where its hull narrows over the hoop's bend)
-    cut0 = ARM_T + 1.0
-    D.body(TA, SH.rplate("shelf", (sx0, sy0, z0 - ARM_T), (1, 0, 0),
-                         (0, 1, 0), [(0.0, 0.0), (cut0, 0.0),
-                                     (sx1 - sx0, lc[1] - 18.0 - sy0),
-                                     (sx1 - sx0, sy1 - sy0),
-                                     (0.0, sy1 - sy0)], ARM_T,
-                         radii=[0.0, 3.0, 6.0, 10.0, 0.0],
-                         holes=[(x_ - sx0, y_ - sy0, HOLE["M4"])
-                                for x_, y_ in scr]
-                         + [(lc[0] - sx0, lc[1] - sy0, 9.0)]))
-    for y_, z_ in zip(hy, hz):
-        D.bolt((face + ARM_T, y_, z_), (-1, 0, 0), ARM_T + tb["t"],
-               why="TSAL arm's flange to its tab on the main hoop's leg")
-    # the lamp: foot, lens, cap, each the lens's diameter or less above it
-    # (the foot a disc, 34 dia, under the lens: its two inserts and the
-    # lead's hole)
-    D.body(TL, SH.rplate("foot", (lc[0] - 17.0, lc[1] - 17.0, z0), (1, 0, 0),
-                         (0, 1, 0), rect(0.0, 34.0, 0.0, 34.0), foot_h,
-                         17.0 - 0.01, holes=[(17.0, 17.0, 6.0)],
-                         taps=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0, "M4",
-                                4.0, "near") for x_, y_ in scr],
-                         look=SH.BLACK))
-    zl = z0 + foot_h
-    # the lens a tube (1.5 mm wall), the LED board inside it
-    D.body(TL, SH.rev("lens", (lc[0], lc[1], zl), (0, 0, 1),
+    post = member(g, "MH top post")
+    rp = post["od"] / 2.0
+    lens_r, foot_h, lens_h = TSAL_LENS_R, 5.0, TSAL_LENS_H
+    lz0 = ztop - TSAL_LENS_BELOW - lens_h      # the lens's bottom
+    z0 = lz0 - foot_h
+    zt_ = ztop - member(g, "Main hoop")["od"] / 2.0 - 4.0
+    rb = rp + 1.5                              # the board's seat
+    D.body(TL, SH.rev("core", (xm, 0.0, z0), (0, 0, 1),
+                      [(rp, 0.0), (lens_r, 0.0), (lens_r, foot_h),
+                       (rb, foot_h), (rb, foot_h + lens_h),
+                       (lens_r, foot_h + lens_h), (lens_r, zt_ - z0),
+                       (rp, zt_ - z0)], look=SH.BLACK))
+    # the lens a ring (1.5 mm wall) between the core's flanges, the LED
+    # board on the core inside it
+    D.body(TL, SH.rev("lens", (xm, 0.0, lz0), (0, 0, 1),
                       [(lens_r - 1.5, 0.0), (lens_r, 0.0), (lens_r, lens_h),
                        (lens_r - 1.5, lens_h)], look=SH.LENS_CLEAR))
-    D.body(TL, SH.rev("cap", (lc[0], lc[1], zl + lens_h), (0, 0, 1),
-                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, cap_h - 1.0, 1.0),
-                       (0.0, cap_h)], look=SH.BLACK))
-    for x_, y_ in scr:
-        D.bolt((x_, y_, z0 - ARM_T), (0, 0, 1), ARM_T, nut=False, size="M4",
-               length=8, why="TSAL's foot on its arm (heat-set inserts "
-               "in the foot, outside the lens)")
-    zc = zl + lens_h / 2.0
-    out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": lens_r, "axis": "z",
-                   "half_h": lens_h / 2.0,
-                   "z": [z0, zl + lens_h + cap_h],
-                   "lens_z": [zl, zl + lens_h],
-                   # the lead leaves down through the shelf's hole
-                   "lead": [lc[0], lc[1], z0 - ARM_T - 1.0],
-                   "hoop_top": hoop_hi,
-                   "arm": {"x": [face, sx1], "y": [sy0, sy1],
-                           "z": [fz0, z0]}}
+    zj = (lz0 + lens_h + zt_) / 2.0
+    D.joint("clamp", (TL, (xm, 0.0, zj), "cylinder", rp, None),
+            ({"ext": ["Frame (car)", "Frame"]}, (xm, 0.0, zj), "cylinder",
+             rp, None), "the TSAL's halves clamped round the main hoop's "
+            "top post by their retaining rings")
+    zc = lz0 + lens_h / 2.0
+    out["tsal"] = {"centre": [xm, 0.0, zc], "r": lens_r, "axis": "z",
+                   "half_h": lens_h / 2.0, "z": [z0, zt_],
+                   "lens_z": [lz0, lz0 + lens_h],
+                   # the lead leaves aft out of the foot, over the stays
+                   "lead": [xm + lens_r, 0.0, lz0 - 3.3],
+                   "lead_dir": [1.0, 0.0, 0.0],
+                   "hoop_top": hoop_hi}
     # --- brake light (T 6.3): rear, on the centre line --------------------
     BL = "Brake light (Hella 2DA 980 887-411, 24 V)"
     D.part(BL, "plastic_white", bought(
@@ -5027,17 +4976,16 @@ def harness(D, g, info):
         land_r = (lead_r[0], (1, 0, 0), ("plane", None))
     # inside the frame, a body out through the rear bay's side ahead of
     # its third post and aft along the post's outboard face to the P-clip
-    # there (REAR_LEAD_CLIP: a tab on the post's outboard face, the clip's
+    # there (rear_lead_clip: a tab on the post's outboard face, the clip's
     # ear on it under the lead, its nut clear of the tube); from that clip
     # to the motor's gland, where it moves with the corner, the car's cable
     # route (PHASE_REAR)
-    P_, c_ = (np.asarray(REAR_LEAD_CLIP[0], float),
-              unit(REAR_LEAD_CLIP[1]))
+    P_, c_ = rear_lead_clip(g)
     pts = lead_r + [
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
            # (out between the bay's third diagonal, x 1365 at this height,
-           # and its third post, x 1430)
+           # and its third post, x 1422)
            (1390.0, 262.0, 110.0), (1395.0, float(P_[1]), float(P_[2])),
            tuple(P_ - c_ * 1.0)]
     D.route("phase cable rear L", "hv", pts, ph["od_mm"],
@@ -5244,22 +5192,34 @@ PHASE_FRONT_LAY = list(PHASE_FRONT_VIAS)
 # the rear ones from the P-clip where they leave the rear bay's side to
 # the gland: the car's route
 PHASE_REAR = "Phase cables rear (motor lead)"
-# the clip: on the bay's third post's outboard face (x 1430.1, |y| 295.1,
-# 16 mm), the loop's centre 18.2 mm out from the post's axis (its radius,
-# the weld's 0.08, the 3 mm tab and the clip's own 7.0) and 20 mm aft of it
-# (a hole nearer its line than 13.1 mm puts the nut in the tube), the lead
-# through it aft. Over the travel the shortest run from its centre to the
-# gland is 167-182 mm and the free run keeps its bend cut to 186-195; held
+# the clip: on the bay's third post's outboard face, the loop's centre 18.2
+# mm out from the post's axis (its 8 mm radius, the weld's 0.08, the 3 mm
+# tab and the clip's own 7.0) and 20 mm aft of it (a hole nearer its line
+# than 13.1 mm puts the nut in the tube), the lead through it aft. (Held
 # outboard through a clip on the post's aft face it ran straight at the
-# gland and folded at any length from 205 (its shortest 189-201)
-REAR_LEAD_CLIP = ((1450.0, 313.3, 118.0), (1.0, 0.0, 0.0))
+# gland and folded at any length from 205, its shortest 189-201.)
+REAR_LEAD_POST = "Rear bay post 3 L"
+REAR_LEAD_CLIP_OFF = (19.9, 18.2)
+REAR_LEAD_CLIP_Z = 118.0
+
+
+def rear_lead_clip(g):
+    """The rear lead's clip on the left: its loop's centre and the way the
+    lead leaves it, from the post it stands on (the sizing moves the posts:
+    8.3 mm in round 26)."""
+    a, b = (np.asarray(q, float) for q in member(g, REAR_LEAD_POST)[
+        "points"][::len(member(g, REAR_LEAD_POST)["points"]) - 1])
+    p = a + (b - a) * (REAR_LEAD_CLIP_Z - a[2]) / (b[2] - a[2])
+    return (p + np.array([REAR_LEAD_CLIP_OFF[0], REAR_LEAD_CLIP_OFF[1], 0.0]),
+            np.array([1.0, 0.0, 0.0]))
+
+
 # the clip's size: its liner's bore on the trefoil's 11.6 (the clip() loop
 # is 0.6 over its size), so the clip grips the lead it holds
 REAR_LEAD_CLIP_D = 10.4
 # its cut length, from the clip's far end: over the shortest run keeping
-# its bend over the travel (routes_over_motion: 181.7 mm from the clip's
-# centre, ~175 from its end) by 2 % and more
-PHASE_REAR_LEN = 184.0
+# its bend over the travel (routes_over_motion: 168.5-182.8 mm) by 3-4 %
+PHASE_REAR_LEN = 189.5
 # its cut length: over the travel and the lock (routes_over_motion) the
 # shortest run keeping its 43 mm bend was 299-307.6 mm with the gland's
 # elbow forward: cut to 2 % over that. (Straight out of the rear cover it
@@ -5358,9 +5318,9 @@ def clips(D, g):
                              "at": [round(float(v), 1) for v in PP]})
     # the rear motor lead where it leaves the rear bay's side: a tab on the
     # third post's outboard face, the clip's ear on it, its hole under the
-    # loop, the lead through the loop aft (REAR_LEAD_CLIP)
+    # loop, the lead through the loop aft (rear_lead_clip)
     P, c = D._rear_lead_clip
-    mname = "Rear bay post 3 L"
+    mname = REAR_LEAD_POST
     n = np.array([0.0, 1.0, 0.0])
     for PP, nn, cc, mm, sd in ((P, n, c, mname, 1.0),
                                (mir(P), mir(n), mir(c), mname[:-1] + "R",
@@ -6134,8 +6094,8 @@ def motion_hoses(D):
     gr = D["motor_ports"]["rear"]["gland"]
     out.append({"route": PHASE_REAR, "axle": "rear", "type": PHASE_TYPE,
                 "od": SC.CABLE["hv_phase"]["od_mm"], "kind": "phase",
-                "fixed": {"o": list(REAR_LEAD_CLIP[0]),
-                          "z": list(REAR_LEAD_CLIP[1])},
+                "fixed": {"o": D["rear_lead_clip"][0],
+                          "z": D["rear_lead_clip"][1]},
                 "toward_end": True,
                 "end": {"o": [float(v) for v in np.asarray(gr[0], float)
                               + unit(gr[1]) * 22.0],
@@ -6247,6 +6207,8 @@ def design(g=None):
             "clip_post_passes": getattr(D, "_clip_post_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None),
             "motor_ports": D._motor_ports,
+            "rear_lead_clip": [[float(v) for v in q]
+                               for q in D._rear_lead_clip],
             "motor_tails": D._motor_tails,
             "hose_anchor": D._hose_anchor,
             "motor_tail_routes": D._motor_tail_routes,

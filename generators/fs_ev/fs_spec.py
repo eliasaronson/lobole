@@ -238,6 +238,14 @@ HELMET_LINE_DESIGN_MM = 55.0
 TUBE = {
     "hoop": (30.0, 2.0),
     "main_hoop": (30.0, 2.0),
+    "mh_post": (25.4, 7.95),     # 1 in 4130 bar drilled 9.5: the post under
+    #                              the main hoop's top, inside the TSAL
+    #                              (fs_frame._design)
+    "mount_cross": (25.4, 3.05),  # 1 x 0.120 in, a 4130 stock size the
+    #                              app's tube table does not carry: the floor
+    #                              cross under the accumulator's rear bolts
+    #                              (EV 5.5.8's 40 g lateral bends it; at 2.6
+    #                              it stands at the welded 180 MPa)
     "harness_bar": (25.4, 2.4),
     "impact": (25.4, 1.65),
     "harness": (25.4, 1.65),

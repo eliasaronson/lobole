@@ -12,7 +12,7 @@ source: a rule ID, a datasheet, or the computation it came from. What the app
 measures is the app's; what the generator computes itself is labelled so.
 
 What is not built yet (the inverter's vendor STEP, the envelopes the
-datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
+datasheets corrected) is in [the plan](../../docs/plans/formula-student-ev.md);
 what the dynamics round left (the front roll centre's migration, the roll
 damping and the bars' span, the front coolant tails and motor lead over
 the motion) in [its own](../../docs/plans/fs-dynamics.md); the rules no
@@ -2341,7 +2341,7 @@ the accumulator put them.
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: lines of sight ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | printed PETG cap and foot, a 20 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, just behind the top bar (its axis 27 mm aft of the hoop's plane) at y -90, z 1056-1076 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
+| TSAL | a printed PETG core in two halves, a 34 mm polycarbonate ring lens, LED strip | one ring lamp round the frame's post under the middle of the main hoop's top, its lens 41-51 mm under the top's axis | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: the app's lines per direction ([the TSAL](#the-tsal-and-ev-4108s-reading)) |
 | brake light | HELLA 2DA 980 887-411 (24 V), 283 x 25 x 11 | rear top member's centre, z 254-284 | T 6.3.3: zone requirement (centred on the centre line, its ends within 150 mm of it: "approximately on the centreline" places the lamp and does not bound its length); T 6.3.2: lines of sight |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -2357,8 +2357,8 @@ layout settles, the app the rest.
 
 | part | what | where | rule, checked as |
 |---|---|---|---|
-| camera | Stereolabs ZED 2i (stereo, 120 mm baseline, 110 x 70 deg; 175 x 30 x 43 mm, 166 g, the datasheet's), on a 6061 angle on a tab welded to the main hoop's top bar | ahead of the top bar, centre y +45 (clear of the TSAL's line to the front-left eyes), its underside z 1038 | T 11.12.3: `contained_in` the surface envelope |
-| side ASSIs | printed PETG foot and cap, a 56 mm polycarbonate tube lens 40 tall (blue and yellow LEDs inside), on a 6061 angle hung from a tab on each main hoop brace's outboard side | behind the hoop, under the brace (x 1330, shelf z 800, the cap's top 849): the brace runs just under the surface envelope's top, so a lamp standing on it is outside (T 11.12.3), and further back it stood in the rear wing's main element | T 14.9.1 (three, `fs_dv.report`); T 14.9.2: zone requirement (behind the hoop, z 600 to the hoop's top -160); T 11.10.1: 22.4 cm2 lit each (diameter x height) |
+| camera | Stereolabs ZED 2i (stereo, 120 mm baseline, 110 x 70 deg; 175 x 30 x 43 mm, 166 g, the datasheet's), on a 6061 angle on a tab welded to the front of the hoop plane's left crosspiece | ahead of the hoop, centre y +45, its underside z 1030, its top under the TSAL's lens | T 11.12.3: `contained_in` the surface envelope |
+| side ASSIs | printed PETG foot and cap, a 56 mm polycarbonate tube lens 40 tall (blue and yellow LEDs inside), on a 6061 angle hung from a tab on each of the main hoop's top stays | behind the hoop, under the stay (x 1320, shelf z 720, the cap's top 769): on the stay it stood outside the surface envelope (T 11.12.3), further back in the rear wing's main element, and at z 800 the hoop's brace ran across it in side view | T 14.9.1 (three, `fs_dv.report`); T 14.9.2: zone requirement (behind the hoop, z 600 to the hoop's top -160); T 11.10.1: 22.4 cm2 lit each (diameter x height) |
 | rear ASSI | the same lamp with a 30 mm lens (16.8 cm2: the surface envelope falls towards the rear, and at 40 its cap stood 15 mm out) on a 4 mm plate on two tabs on the rear top cross, between the harness V's feet | the centreline behind the rear axle, 80 mm ahead of the frame's rear, standing up through an opening in the TS cover (the systems' snapshot asks it of the bodywork), shelf z 381 (the lens 102 mm over the brake light's top): on the rear top itself it stood outside the surface envelope, which ends at that member's height | T 14.9.2: zone requirement (centreline, within 250 mm of the frame's rear, from the brake light +100 up); T 11.10.1 |
 | RES vehicle module | the Event Handbook's standard RES, bought; envelope 40 x 120 x 80 and 350 g ESTIMATED (the handbook gives none), a passive 868 MHz whip 90 mm | on the main hoop's left V behind the hoop, z 790-870 (under the roll bar padding on the V, from z 912), the antenna up to z 960 | T 14.3.1: fitted (`fs_dv.report`); T 11.12.3: `contained_in`; T 11.12.4: the antenna inside the envelope, no exemption used |
 
@@ -2915,8 +2915,8 @@ it breaks (below).
   The plate's legs were at their bends' limit: the shutdown circuit's and
   the lamps' wires went to 0.5 mm2 and the TSAC's supply to 1.5 to make
   room for the BOTS's and the BSPD sensor's.
-- **The TSAL**: one lamp (EV 4.10.1) on an arm ahead of the main hoop;
-  EV 4.10.8, read per direction, fails ([the TSAL and EV 4.10.8's
+- **The TSAL**: one lamp (EV 4.10.1), since round 26 a ring round the
+  post under the main hoop's top ([the TSAL and EV 4.10.8's
   reading](#the-tsal-and-ev-4108s-reading)).
 - **Guards**: perforated 1 mm stainless over each radiator fan's outlet
   (10 mm holes, under the fan's screws) and over the TSAC's two fan
@@ -3098,100 +3098,60 @@ face, against every body of the car and the driver
 systems receipt (`sight`) keeps the row's state and value (the hidden
 directions) and what hid each.
 
-**The lamp** (EV 4.10.7: lower than the main hoop's highest point and no
-lower than 75 mm under it, it and its mounting inside the RPE, clear of
-the helmet; the zone requirement checks the heights, a `contained_in`
-row the RPE): a 20 mm polycarbonate tube lens 12 mm tall, its 3 mm cap
-no wider than the lens, on a 5 mm foot (two M4 heat-set inserts from
-below, outside the lens) screwed to the shelf of a machined 6061 arm
-bolted to a tab on the main hoop's right leg's aft face. It stands just
-behind the top bar: its axis 27 mm aft of the hoop's plane (2 mm off the
-bar's rear face) at y -90, its foot 75 mm under the hoop's top, the lens
-from 70 to 58 mm under it. The shelf's aft outboard corner is cut on a
-diagonal from behind the flange to the lamp's side: square, it stood 2.1
-mm out of the RPE where the hull narrows over the hoop's bend. Nothing
-over the lens is wider than it, and what holds it is under it. The loom's
-branch to it runs up the leg behind the arm's flange and into the lead
-from below.
+**The lamp** (round 26; EV 4.10.7: lower than the main hoop's highest point
+and no lower than 75 mm under it, it and its mounting inside the RPE, clear
+of the helmet): a ring, round the frame's post under the middle of the main
+hoop's top (`fs_frame`, "MH top post": 1 in 4130 bar drilled 9.5, 70 mm
+long). A 34 mm polycarbonate ring lens 10 mm tall between the flanges of a
+PETG core, the LED strip on the core inside it, in two halves bonded round
+the post and held by two spiral retaining rings and an M3 set screw
+(`fs_systems.TSAL_*`); the lens's top 41 mm under the hoop's axis, the
+core's foot 71 mm under its highest point. Its lead leaves the foot aft,
+over the stays, and the loom comes to it from behind the right leg.
 
-**The search** (`fs_systems.TSAL_*`): the reading's lines, cast first
-against the frame's tubes as capsules (bends included) over every place
-EV 4.10.7 allows -- ahead of the bar 2-100 mm off it, behind it 2-25, y
--20 to -160, the lens 8-22 tall and 14-32 across, its bottom 71 to its
-top 3 mm under the hoop's top, each inside the RPE by its hull's support
-over 20 000 directions -- then the best in the app. No place passes:
+**Why a ring.** Whatever runs down from the top's centre crosses the lines
+from a lamp beside it (rounds 20-25: the plane V and the braces' A-frame
+hid 63-109 directions wherever the lamp stood), and the SES case puts its
+load there. So nothing leaves the top's centre but one short post, inside
+the lamp, and everything that carries the load meets at the post's foot,
+UNDER the lamp: the plane V down to the harness nodes, a crosspiece out to
+each brace's head and two bolted stays back to the rear plane's top corners
+(where the braces' A-frame ran). A line from the lens to an eye 1.6 m up
+only rises, so below the lens it meets nothing. The main hoop's own braces
+(T 3.11) leave its legs 118 mm under the top's axis (133 under its top
+surface; T 3.11.3 allows 160), below the bend, and run welded to the rear
+upper rail at the harness struts' node (T 3.11.5: the bay's post, diagonal
+and rail tie it back to both SIS nodes). The top is 460 mm wide (320
+before): with the legs nearer, the corners hid the lens 11-13 deg off the
+hoop's plane, outside the 10 deg EV 4.10.8 excuses, and the braces at 200
+passed 0.3 mm from the accumulator's lid on its way out (EV 5.3.1).
 
-- **Ahead of the bar** the best hides 82 directions in the search (30-84
-  and 280-306 deg; the lamp as it was, 87 mm ahead at y -109, 80 in the
-  app). A line from the
-  lens to an eye behind the car climbs at most 0.52-0.55 (1.6 m up over
-  the eyes' 3 m), and the RPE's top ahead of the hoop falls from the
-  hoop's top to the front hoop's at 0.515: inside it the lens is under
-  the line from the bar's top to that eye, so the bar, the V and the
-  braces under it hide the rear diagonals.
-- **Behind the bar** the best hides 63 directions in the app (100-124
-  and 223-260 deg): the lamp sees forward under the bar, but the bar
-  hides the forward diagonals on the far side (the hoop itself, outside
-  the 10 deg its plane is excused) and the V and the braces the near
-  side's rear quarter. A smaller lens hides fewer (a 14 mm one 48 deg
-  in the search), at a lit face too small to read in sunlight; the 20 mm
-  lens is the one taken.
+The SES case (beam study, the rule part): 174 MPa in the post against the
+welded 180 (the 5 kN back bends it over its 70 mm; the stays take that
+back). The sizing does not choose the post: no stock tube, turned from bar. Without the stays the 5 kN back bent the top to
+190-220 MPa even in 30 x 4 (`fs_frame_fem`'s model, then the app). The
+frame: 51.0 kg with its tabs (49.2 before): the stays, the post, the
+crosspieces, the wider top. It is high up: the car's CoG with the driver
+rose 3.2 mm, 0.6 over its 270 mm target, and braking from top speed took
+the front wing 0.44 mm nearer the road, so the bulkhead's bottom member
+(with the AIP) went up 1 mm and the wing 0.7 (`fs_spec.BULKHEAD_LOW_Z`,
+`fs_aero.GROUND_MIN`).
 
-**EV 4.10.8 fails**: 74 directions hidden on the built car (the row
-counts each degree not seen, the excused ones excepted), against 80 for
-the lamp ahead. The frame decides it (the hoop's top and its V and
-braces); a second lamp is not allowed (EV 4.10.1), so passing needs a
-change to the frame.
+What stood round the old lamp moved with it. The AS camera's bracket hung
+from the top bar across the ring's lens and hid 184 directions of the
+first build: it stands on the left crosspiece now, its top 5 mm under the
+lens. The side ASSIs hang from the stays: the hoop's braces are the RPE's
+own edge now, and a lamp outboard of them is outside it (T 3.8.7). The
+side shutdown buttons' tabs are on the hoop's legs' inboard side: the V
+leans 29 deg, and a square tab met it on a corner.
 
-**A crown on the main hoop does not pass.** The frame change tried: the
-hoop's top bar raised C mm at its middle (a crown, its ends at the top
-corners), the lamp on the centreline just aft of and under the apex, the
-braces' and the V's heads at y +-b on the crown, read by the search's
-lines against the frame's capsules (which hide today's lamp in the same
-63 directions as the app). Behind the hoop the RPE's top falls 1.42 mm
-per mm aft (to the rearmost top member), so the lens's top sits 55-63 mm
-under the apex wherever it clears the bar, and the crown's sides rise
-between it and the forward diagonals just outside the 10 deg its plane
-is excused:
-
-| crown C | heads at y +-b | lamp aft | hidden (deg) | foot under the top | |
-|---|---|---|---|---|---|
-| 0, 40, 80 | 0 (today) | 27 | - | 72-78 | the lens stands in the braces' heads (-8 mm) |
-| 40 / 80 | 60 | 27 | 80 / 80 | 75.0 / 77.6 | |
-| 80 / 120 | 100 | 27 | 76 / 96 | 77.6 / 80.2 | over EV 4.10.7's 75 mm |
-| 20 / 40 / 60 | 160 | 27 | 32 / 48 / 64 | 73.6 / 75.0 / 76.3 | |
-| 0 (flat) | 100 / 120 / 140 / 160 | 27 | 32 / 26 / 20 / 16 | 72.3 | |
-| 0 (flat) | 160 | 30 / 32 | 18 / 20 | 76.5 / 79.3 | over 75 mm |
-| 0 / 40 / 80 | 160 | 27 ahead | 162 | 40-43 | the bar hides the rear |
-
-Every crown hides more than the flat top with the same heads, more the
-higher it is, and past about 45 mm the lamp under the RPE is lower than
-EV 4.10.7's 75 mm (it is EV 4.10.7 and EV 4.10.8 the crown cannot hold
-together). The least found is the flat top with the braces and the V
-moved out to the top corners and the lamp centred: 16 deg hidden (100-108
-and 252-260, the hoop and the braces 10-18 deg off its plane), against
-63 today; still a fail, and the braces leaving the apex for the corners
-moves the load path the beam study checks. The frame is unchanged.
-
-**In the hoop's plane, under the bar, it closes only on a frame that
-fails its own SES case** (2026-12-15, a capsule model of the reading's
-lines that gave today's 74 hidden directions, then the frame stage in a
-scratch project). A lamp centred in the hoop's plane under the top bar
-(its lens 58-63 mm under the top surface: EV 4.10.7 holds) with the top
-straight at +-170, the braces' heads moved down the legs 96-131 mm under
-the top (T 3.11.3 allows 160) and no plane V hides **0** directions. But
-the V and the braces at the top's centre are what carry the main hoop's
-SES case: without them the beam study overloads the main hoop 4.18 times
-(welded, 180 MPa), and with an X in the hoop's plane under the lamp 2.93
-times (a ~45 mm tube would be needed). Keeping the braces at the centre
-without the V hides 56-101 directions (the braces' A-frame), the braces
-at the top straight's ends (+-50-85) 38-78. The reason is geometric: a
-member running down from the top's centre crosses every rising line in
-the azimuths it spans, so the only ways round are a lamp that encloses
-the member (a ring lamp round a king post) or an open portal top, which
-is the case that fails the SES. **EV 4.10.8 stays failing**; a change to
-the reading (a member in the hoop's plane excused like the hoop) or a
-ring lamp are the questions left.
+**EV 4.10.8 passes**: the app's `line_of_sight` row of `Car with driver`
+(the reading above, its eyes and its excused hoop unchanged) sees the
+whole lit face from every direction. Found first with the reading's lines
+against the frame's tubes as capsules (`stage_systems.TSAL_*` constants),
+which put the old lamp at 70 directions where the app read 74: 0 hidden
+for a lens up to 35 mm across, its top 36-49 mm under the axis; 4 at 36
+mm across (the legs' corners).
 
 ### Route clearance
 
@@ -3400,7 +3360,8 @@ the driver as rods (a trunk of radius 100) and each source as at most
   frame graph's straight members; the real tube's bend stands higher over
   the lamp, and the app samples the whole lit face where the generator
   cast to 96 points. With the lamp behind the bar (2026-12-14, [the
-  TSAL](#the-tsal-and-ev-4108s-reading)): 74 hidden.
+  TSAL](#the-tsal-and-ev-4108s-reading)): 74 hidden; as a ring round the
+  post under the bar (round 26): none.
 - **T 4.8.2 passes** (before: 3 850 944 rays, 0 missed). On the build of
   2026-12-13, 22 of 23 sources had lines to the driver that crossed no
   firewall: through the clearance beside the TS bay's and the firewall's
@@ -3457,8 +3418,8 @@ the driver as rods (a trunk of radius 100) and each source as at most
   (`fs_sight.COCKPIT_WALLS`), as the firewall's grommets close its holes.
 - **EV 4.10.7 passes** for the lamp, the arm and the tab (on the build of
   2026-12-13 the lamp stood 1.2 mm out of the RPE, the arm 1.6 mm and the
-  tab 3.1 mm): the lamp behind the bar ([the
-  TSAL](#the-tsal-and-ev-4108s-reading)).
+  tab 3.1 mm); since round 26 the lamp is a ring under the bar with no arm
+  ([the TSAL](#the-tsal-and-ev-4108s-reading)).
 - The other envelope rows pass as before (EV 4.4.1, EV 4.7.1, EV 4.8.1,
   T 11.7.2, T 2.8.9, T 6.1.9, T 11.12.3).
 
@@ -3701,7 +3662,7 @@ the real part gives the same solid.
   frame, the connection board and DC link between them. The LV battery's
   40 cells, the master switches (HELLA's flange, key and body with its
   studs), the TSMP sockets, the side shutdown buttons (M22 45 mm
-  mushrooms), the TSAL (a lens on its foot), the brake light (body and
+  mushrooms), the TSAL (a ring lens on its core), the brake light (body and
   red lens), the HV plug (its body, latch and cable seals; the HV cables
   leave its back), the APPS and BSE sensors, the brake unions, the
   harness's snap hooks; inside the TSAC the AIRs, fuse, precharge relay
@@ -4389,7 +4350,7 @@ sweep, the attachment and the mass carry them.
   wall.
 - **The way out** (EV 5.3.1, `stage_frame.lift_check`): the accumulator
   leaves along a line 4 deg rearward of plumb, past the forks that stay.
-  Its rear bolts are on the rear bay's floor cross 2 at y 236 (they were at
+  Its rear bolts are on the rear bay's floor cross 2 at y 232 (they were at
   the post, y 292), for brackets short enough to pass them, and the rear
   floor's diagonal starts there with a knee to the post.
 - **Through the firewall.** The joints at the main hoop's end of the
@@ -4470,14 +4431,15 @@ sweep, the attachment and the mass carry them.
   path check). The frame: 38.79 kg (-0.24: the upper support's front part
   is a 1.2 mm support tube where the straight one was sized up to 1.65 for
   the rocker).
-- **The main hoop's top**: the SES load sits where the braces' heads and
-  the main hoop plane V's apex meet, one node at the top's centre (the
-  braces one bolted A-frame there). With the braces 18.5 mm off the
-  centre and the V's legs 90 mm apart, the top's transverse shear made
-  the section maximum 263 MPa against the welded 180. The V's feet moved
-  from the belt anchors to where the bar meets the hoop: the 6 kN across
-  goes down legs 23 deg off vertical, and the anchors' pull no longer
-  drags the top forward. The main hoop is 30 x 2 (it was 31.75 x 2.4).
+- **The main hoop's top**: the SES load goes from the top's centre down one
+  short post, inside the TSAL's ring, to the node where the plane V, two
+  crosspieces to the braces' heads and two bolted stays meet ([the TSAL
+  and EV 4.10.8's reading](#the-tsal-and-ev-4108s-reading)); until round 26
+  the braces' heads and the V's apex met at the top itself, 106 MPa there
+  against 174 in the post now, both on the welded 180. The V's feet are
+  where the harness bar meets the hoop: the 6 kN across goes down legs
+  that stand steep, and the belts' pull does not drag the top forward. The
+  main hoop is 30 x 2.
 - **The harness**: the bar as low as T 5.5.5 allows with margin (the belt
   15 deg down to its top), its struts back to the post that also carries
   the accumulator's rear mounts (0.88 of a strut's force along x), and a
@@ -4496,7 +4458,7 @@ sweep, the attachment and the mass carry them.
 - **The accumulator's mounts** (EV 5.5.8): four nodes the floor is
   triangulated for (`fs_frame.tsac_mount_nodes`): the firewall V's feet on
   the MH base with a diagonal each back to the first floor cross, and the
-  rear bay's floor cross 2 at y 236, with a knee to the post and a
+  rear bay's floor cross 2 at y 232, with a knee to the post and a
   diagonal to the rear corner.
 - **The accumulator's box** grew to 480 x 431 x 200 (Power and the cells),
   which moved the rear plane 32 mm back to x 1716.

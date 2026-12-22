@@ -15,7 +15,7 @@ requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
   drawings.
 
 What the car's other plans hold stays there:
-[formula-student-ev](formula-student-ev.md) (the TSAL's EV 4.10.8, the
+[formula-student-ev](formula-student-ev.md) (the
 interlocks along the TS wiring, the bought parts, the mass) and
 [fs-dynamics](fs-dynamics.md) (the front motor lead over the motion). The autonomous system (T 14, T 15; the DV
 events, 150 of the class's 1000 points) is in no plan: it changes the

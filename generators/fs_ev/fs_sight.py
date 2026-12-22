@@ -181,7 +181,8 @@ def containment(d, T, env, car="Car"):
 
 
 # --- T 3.8.7 --------------------------------------------------------------
-HOOP_MEMBERS = ("Main hoop", "MH brace L", "MH brace R")
+HOOP_MEMBERS = ("Main hoop", "MH brace L", "MH brace R", "MH top stay L",
+                "MH top stay R")
 
 
 def _joints(d, asm, kinds, T0=None, path=(), idpath=()):

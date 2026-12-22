@@ -115,7 +115,7 @@ def ends(g):
         p = np.asarray(m["points"][idx], float)
         q = np.asarray(m["points"][1 if idx == 0 else -2], float)
         u = _unit(q - p)
-        brace = m["name"].startswith("MH brace")
+        brace = m["name"].startswith("MH top stay")
         where = _where(g, m, idx)
         inline = any(m["name"].startswith(a) and where == b
                      for a, b in INLINE)
@@ -143,7 +143,7 @@ def _where(g, m, idx):
     z = [m["points"][0][2], m["points"][-1][2]]
     if m["name"].startswith("Rear top cross"):
         return "right" if idx == 0 else "left"
-    if m["name"].startswith("MH brace"):
+    if m["name"].startswith("MH top stay"):
         return "top" if z[idx] == max(z) else "bottom"
     return "front" if idx == min(
         (0, -1), key=lambda i: m["points"][i][0]) else "rear"
@@ -911,9 +911,9 @@ def build_forks(d, g, laid, part=None):
             if heads is None:
                 heads = (body, j)
                 continue
-            body = b.boolean("MH brace heads, one fork", heads[0], body,
+            body = b.boolean("MH top stay heads, one fork", heads[0], body,
                              "union")
-            nm = "MH brace heads"
+            nm = "MH top stay heads"
         names.append(nm)
         for i, (m, p, q) in enumerate(_tubes_at(j, s_b, g)):
             ax = _unit(q - p)

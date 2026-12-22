@@ -1916,7 +1916,8 @@ LEAK_MAX = 0.001          # T 2.3.1's rays: at most this fraction leaks
 
 TS_COVER_MEMBERS = ["Harness strut L", "Harness strut R",
                     "Harness plane V (bolted) L", "Harness plane V (bolted) R",
-                    "MH brace L", "MH brace R"]
+                    "MH brace L", "MH brace R",
+                    "MH top stay L", "MH top stay R"]
 
 
 def rear_wing_obstacles():

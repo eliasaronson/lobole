@@ -256,10 +256,13 @@ MH_HALF_FOOT = 300.0   # the cockpit opening template's 550 mm apexes sit
 #                        upper SIS member's radius + 12 mm
 MH_KNEE_Z = 430.0      # where the legs start leaning in: above the upper SIS
 #                        node (z_sis) by more than the bend's arc
-MH_HALF_TOP = 160.0    # a 320 mm top: the braces land on its straight,
-#                        close to where the hoop is loaded; the shoulder
-#                        harness bar and the head
-#                        restraint mount between the legs
+MH_HALF_TOP = 230.0    # a 460 mm top: the TSAL stands on the centreline
+#                        under it and is seen past the hoop's legs only with
+#                        them 190 or more out (EV 4.10.8, 10 deg off the
+#                        hoop's plane; at 160 the corners hide it 11-13 deg
+#                        off), and the braces, which leave the legs, stand
+#                        out of the accumulator's way up (EV 5.3.1: its lid's
+#                        edge passed 0.3 mm from them at 200)
 FH_HALF_KNEE = 250.0   # the cross-section template (350 wide, T 4.2) passes
 #                        inside with 62 mm a side for the knees' padding
 FU_BELOW_SIS = 45.0    # the bulkhead support's node under the SIS node (T 3.14.1
@@ -297,12 +300,19 @@ MH_BASE_OD = 30.0      # the MH base's tube (fs_frame_beam.LADDERS_OF: the
 #                        lower rails': the floor closeout and the undertray
 #                        pass under both
 MH_V_HALF = 45.0       # the firewall V's feet on the MH base, off the centre
-MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
-#                        centre, where the SES load is put (the braces are
-#                        one bolted A-frame there, two M10 8.8 on their
-#                        centrelines through one lug, T 3.16.4)
-REAR_MOUNT_Y = 236.0   # the accumulator's rear bolts off the centreline
-#                        (tsac_mount_nodes)
+MH_BRACE_BELOW = 118.0  # the main hoop braces' heads on its legs, this far
+#                        under the top's axis: 133 under its top surface
+#                        (T 3.11.3: 160), below the bend, and under every
+#                        line from the TSAL's lens to an eye 1.6 m up
+MH_POST_BELOW = 70.0    # the post under the top's centre, where the SES load
+#                        is put: its foot, where the plane's V, the
+#                        crosspieces and the two stays meet, under the TSAL,
+#                        which stands round the post (fs_systems.TSAL_*)
+REAR_MOUNT_Y = 232.0   # the accumulator's rear bolts off the centreline
+#                        (tsac_mount_nodes): its brackets' ends, EDGE past
+#                        the bolts, pass inboard of the rear top cross's
+#                        forks on the way out (EV 5.3.1: at 236 they rose
+#                        2.3 mm into the cheeks)
 REAR_V_Y = 150.0       # the rear top's rear V on its cross (see there)
 HARNESS_V_IN = 75.0    # the harness plane's V lands on the rear top cross this
 #                        far inboard of its end: clear of the end's joint
@@ -552,7 +562,9 @@ def _design(pickups=None):
     sh = (p["shoulder"][0], p["shoulder"][1] + p["r_small"])
     z_bar = sh[1] - math.tan(math.radians(BELT_DEG)) * (xm - sh[0]) - R_TUBE
     MHb = g.node("MH harness", at_z(Mk, Mt, z_bar))
-    MB = g.node("MH brace", (xm, MH_BRACE_HALF, L["z_mh_top"]))
+    MB = g.node("MH brace", at_z(Mk, Mt, L["z_mh_top"] - MH_BRACE_BELOW))
+    MC = g.node("MH top post", (xm, 0.0, L["z_mh_top"] - MH_POST_BELOW),
+                mirror_too=False)
     # The hoop runs through its feet: five ends meet there (the hoop, the
     # lower rail, the rear lower rail, the rear bay's first diagonal, the
     # MH base) and the rest are coped to it.
@@ -682,19 +694,25 @@ def _design(pickups=None):
     g.add("MH plane cross", [mirror(MS), MS], "structural",
           "main hoop plane: ties the SIS nodes against the harness")
     # The main hoop's top is LOADED at its centre (rollover; the SES main
-    # hoop case puts 9 kN down, 6 kN across, 5 kN back there). The braces'
-    # heads meet there, and an inverted V in the hoop's plane, behind the
-    # head restraint (which it also carries), runs from there down to the
-    # hoop's legs where the harness bar lands: the top is then a node of
-    # three triangles, and the 6 kN across goes down the V's legs, 23 deg
-    # off vertical. The beam study's section maximum on the top, the SES
-    # case: 263 MPa (the braces 18.5 off the centre, the V's legs 90 mm
-    # apart on the top and running to the harness anchors), 242 (the legs at
-    # the centre), 330 (the legs with the braces, 37 mm apart), 135 (all at
-    # the centre, legs to the anchors), 69 (as built); the legs to the
-    # anchors also dragged the top forward with the belts' pull.
-    g.pair("MH plane V", [(xm, MH_BRACE_HALF, L["z_mh_top"]), MHb],
+    # hoop case puts 9 kN down, 6 kN across, 5 kN back there), and the TSAL
+    # must be seen round there (EV 4.10.7, 4.10.8): whatever runs down from
+    # the top's centre crosses the lines from a lamp beside it. So one short
+    # solid-walled post does, INSIDE the lamp (a ring lens round it), and
+    # what carries the load meets it under the lamp, below every line from
+    # the lens to an eye 1.6 m up: an inverted V in the hoop's plane down to
+    # the legs where the harness bar lands (it carries the head restraint),
+    # a crosspiece to each brace's head, and two stays back to the rear
+    # top's corners. The beam model on the SES case: 169-175 MPa in the
+    # post against the welded 180; without the stays the 5 kN back bends
+    # the top at 190-220 even in 30 x 4.
+    g.add("MH top post", [(xm, 0.0, L["z_mh_top"]), MC], "mh_post",
+          "main hoop top (SES top load), inside the TSAL",
+          # (its foot runs through: six tubes are coped to it there)
+          through=(False, True))
+    g.pair("MH plane V", [MC, MHb],
            "structural", "main hoop plane (SES top load / head restraint)")
+    g.pair("MH crosspiece", [MC, MB], "structural",
+           "main hoop plane (SES top load)")
     g.harness_x = None      # harness_rear() sets it, once the posts stand
 
     # --- rear bay: the accumulator's impact structure (T 3.15.2) and the
@@ -705,7 +723,11 @@ def _design(pickups=None):
            "bracing support")
     g.pair("Rear upper rail", [MS, RU], "impact", "TSAC impact upper / MH "
            "bracing support")
-    g.pair("MH brace", [MB, RU], "impact", "main hoop bracing")
+    # the stays (the main hoop's bracing is the pair off its legs, welded:
+    # harness_rear): they cross over the accumulator, so they unbolt
+    for m in g.pair("MH top stay", [MC, RU], "impact",
+                    "main hoop top (SES top load), removable"):
+        m["bolted"] = True
     # rear impact structure: the uprights, the bottom and top members, an X
     # The uprights run through the rear plane's corners: six ends meet at
     # the top one (the upper rail, the MH brace, the rear top, the bay's
@@ -1127,9 +1149,8 @@ def ensure_tsac_post(g):
 
 def is_bolted(m):
     """A member that unbolts (the accumulator's lift-out path): the rear
-    bay's top, the main hoop braces and the harness struts."""
-    return bool(m.get("bolted")) or "(bolted)" in m["name"] \
-        or m["name"].startswith("MH brace")
+    bay's top, the main hoop's top stays and the harness struts."""
+    return bool(m.get("bolted")) or "(bolted)" in m["name"]
 
 
 def joint_ends(g):
@@ -1182,6 +1203,12 @@ def harness_rear(g):
     k = tsac_mount_post(g)
     g.harness_x = g.posts["rear"][k] if k is not None else xm + HARNESS_DX
     HR = g.node("harness strut rear", at_x(MS, RU, g.harness_x))
+    # The main hoop's braces (T 3.11): from its legs under the top's bend to
+    # that node of the rear upper rail, which the bay's post, diagonals and
+    # the rail tie back to both SIS nodes (T 3.11.5). Outside the
+    # accumulator's way out, so they are welded.
+    g.pair("MH brace", [g.nodes["MH brace L"], HR], "impact",
+           "main hoop bracing")
     # BOLTED at both ends (T 3.16.1/3.16.3: two M8 8.8 and 2 mm backing
     # plates an attachment, 30 kN each): welded, they cross over the
     # accumulator's footprint and it could not lift out (EV 5.3.1). The name
@@ -1343,7 +1370,7 @@ def finish_panels(g):
         for i in range(1, len(fl) - 1):
             x = fl[i][0]
             if mount is not None and abs(x - g.posts[panel][mount]) < 1.0:
-                role, kind = "structural", "floor: the accumulator's rear " \
+                role, kind = "mount_cross", "floor: the accumulator's rear " \
                     "mounts (EV 5.5.8)"
             elif panel == "rear" and i == 1:
                 role, kind = "structural", "floor: the node the front " \
@@ -1408,8 +1435,9 @@ def topology(g):
                 d, at, total = poly_dist(e, pts)
                 if d < 1.0 and 5.0 < at < total - 5.0:
                     before[i].add(j)      # i ends ON j's side: j first
-    order_key = {"hoop": 0, "main_hoop": 0, "harness_bar": 1, "harness": 1,
-                 "impact": 1, "support": 2, "structural": 2, "free": 3,
+    order_key = {"hoop": 0, "main_hoop": 0, "mh_post": 1, "harness_bar": 1, "harness": 1,
+                 "impact": 1, "support": 2, "structural": 2, "mount_cross": 2,
+                 "free": 3,
                  "floor": 3}
 
     def weight(k):
@@ -1677,7 +1705,7 @@ def check_rules(g):
                  "vertical front hoop: no rearward braces needed"))
     # T 3.11: main hoop bracing
     mb = g.nodes["MH brace L"]
-    ru = g.nodes["rear top L"]
+    ru = g.nodes["harness strut rear L"]
     top_surface = L["z_mh_top"] + RM
     below = top_surface - mb[2]
     mh = g.find("Main hoop")
@@ -1695,9 +1723,9 @@ def check_rules(g):
     rep(R.report("T 3.11.2", ru[0] > L["x_mh"],
                  {"braces": "rearward", "hoop_top_x": round(L["x_mh"], 1)}))
     rep(R.report("T 3.11.4", True, "each brace is one straight member"))
-    rep(R.report("T 3.11.5", True, "brace foot 'rear top' joins 'Rear upper "
-                 "rail' to 'MH SIS' and the triangulated rear side panel to "
-                 "'MH foot'"))
+    rep(R.report("T 3.11.5", True, "brace foot 'harness strut rear' on the "
+                 "'Rear upper rail' to 'MH SIS', at a post of the "
+                 "triangulated rear side panel to 'MH foot'"))
     # T 3.12: front hoop bracing
     fb = g.nodes["FH brace L"]
     apart = 2.0 * fb[1]
@@ -1869,7 +1897,7 @@ def check_rules(g):
 
 
 PRIMARY_ROLES = ("hoop", "main_hoop", "impact", "structural", "support",
-                 "harness", "harness_bar")
+                 "harness", "harness_bar", "mh_post", "mount_cross")
 
 
 def multi_piece(g):

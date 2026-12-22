@@ -17,14 +17,6 @@ reviews asked for that is not built yet.
   Where they leave the frame the motor leads are the car's cable routes,
   checked over the motion (README "The harness"); the front one does not
   pass at the round-24 lock (item 9).
-- **The TSAL is not seen from everywhere (EV 4.10.8)**: the one lamp (EV
-  4.10.1), just behind the main hoop's top bar, is hidden in 74 of 360
-  directions, by the hoop, the plane V and the braces and by nothing else
-  on the car. No place EV 4.10.7 allows passes on this frame; the one
-  that passes (an open portal top, the braces' heads down its legs, no
-  plane V) overloads the main hoop 4.2 times in its SES case, 2.9 with
-  an X under the lamp
-  (README "The TSAL and EV 4.10.8's reading" has the search).
 - **The car is 265.9 kg (266.6 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
@@ -60,23 +52,19 @@ fixed by its owner.
    mm at the lock that swings the elbow outboard, 12 mm past its 314, and
    at 334 its slack folds it straight ahead. Turned 40 deg down in its
    port the elbow passes the row (cut to 305) but its dome stands in the
-   pushrod; a path past the pushrod (the lead as built runs 6.4 mm into
-   it at some pose, which the row does not ask) and a route solve that takes
-   a few mm of slack without folding (the app's) would settle it. The
+   pushrod. The app's slack no longer folds; round 26 searched the duct's
+   end, the elbow's turn and the length (README "The harness", "Round
+   26's search") and found no lead that is clear of the pushrod at every
+   pose: the front coolant tails and the lead laid together, or a
+   straight gland in a motor turned a quarter round, is what is left. The
    interlock opening before the lead fails is its connector's, not
    modelled; the interlock along a suspension member is not modelled.
-10. **The TSAL**: two answers from outside the model decide it. Where the
-    SES puts the main hoop's load: spread to the top's corners, an open
-    portal top may hold, and a lamp centred in it hides nothing. And
-    whether the officials excuse a member in the hoop's plane (the plane
-    V) as they do the hoop. Either way the lamp moves only after the
-    frame's beam cases pass and the row (`fs_sight.tsal_groups`) reads 0.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
 12. **Mass, what is left**: the frame tabs checked and lightened (an
     assembly study of a tab with its bolt, spacers and the bearing's inner
     ring bonded, each tab under its joint's worst force,
-    `susp_hardware.joint_loads`, before the ears go from 4 to 3 mm and the
+    `stage_suspension.joint_reactions`, before the ears go from 4 to 3 mm and the
     box brackets and the ARB's plate housings are hollowed). Tried in
     round 23 on the front lower wishbone's front tab (its 4.8 kN braking
     force on the GE 12 E's inner ring, the tab held on its coped faces):

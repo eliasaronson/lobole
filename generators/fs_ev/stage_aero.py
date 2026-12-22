@@ -60,6 +60,7 @@ AIP_WING_MARGIN = 10.0   # T 3.19.4: the AIP's bottom edge this far over the
 #                          passes under it: fs_spec.BULKHEAD_LOW_Z)
 REAR_MEMBERS = ["Rear top", "Rear top V rear (bolted) L",
                 "Rear top V rear (bolted) R", "MH brace L", "MH brace R",
+                "MH top stay L", "MH top stay R",
                 "Rear upper rail L", "Rear upper rail R", "Rear upright L",
                 "Rear upright R", "Rear bay post 2 L", "Rear bay post 2 R"]
 

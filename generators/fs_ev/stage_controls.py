@@ -63,6 +63,7 @@ FOOTWELL = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
 COCKPIT = ["Front hoop", "FH base", "SIS upper L", "SIS upper R",
            "Seat cross", "MH plane cross", "Main hoop",
            "Shoulder harness bar", "MH plane V L", "MH plane V R",
+           "MH crosspiece L", "MH crosspiece R",
            "MH plane diagonal L", "MH plane diagonal R",
            # the seat's sides run between these (the car's clash sweep
            # found the seat through them when they were not here)

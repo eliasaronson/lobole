@@ -240,8 +240,8 @@ def shop_checks(d, g, data, st=None):
             "V's legs meet the cross, the hoop's SIS nodes are tied by the "
             "MH plane cross, the pin-jointed view counts gap joints as two "
             "nodes",
-            "main hoop braces + the rear top member + the hoop top: the "
-            "usual open brace plane of a rearward-braced main hoop",
+            "the main hoop's top stays + the rear top member: the usual "
+            "open brace plane of a rearward-braced main hoop",
             "the cockpit's floor between the hoops' bases and the seat "
             "cross, and the rear bay's floor bays without a diagonal: the "
             "bonded floor panel closes them (left out of the beam study: "
@@ -725,12 +725,13 @@ def joint_rows(g, data, rules, laid=None):
         by="fs_joints"))
     rules.append(R.report("T 3.16.4", all(
         r["bolts"] == "1 x M10 8.8" for r in bj["joints"]
-        if r["member"].startswith("MH brace")),
+        if r["member"].startswith("MH top stay")),
         {r["member"]: r["bolts"] for r in bj["joints"]
-         if r["member"].startswith("MH brace")},
+         if r["member"].startswith("MH top stay")},
         "one M10 8.8 on the tube's centreline only at the main hoop's "
-        "bracing (the rear top and the harness struts are not its "
-        "supports: T 1.1.15)", by="fs_joints"))
+        "bracing that unbolts, the two stays of its top (T 3.11's own "
+        "braces, off its legs, are welded; the rear top and the harness "
+        "struts are not its supports: T 1.1.15)", by="fs_joints"))
     ha = FJ.harness_anchors(g)
     data["harness_anchors"] = ha
     for k, nm in (("shoulder_tab", "shoulder tab"), ("lap_eye", "lap eye")):
@@ -1079,25 +1080,26 @@ def main():
                                         tuple(S.TUBE[m["role"]])}}
         F.place_templates(g)
         data["design_choices"] = [
-            {"choice": "main hoop braces land on the hoop's top cross bar "
-             "(26.5 mm apart, inside the main hoop V's legs) and run to the "
-             "rear plane's top corners; the rear plane moves back to keep 30 "
-             "deg in side view", "rule": "T 3.11.3",
+            {"choice": "the main hoop's braces leave its legs "
+             f"{F.MH_BRACE_BELOW:g} mm under its top's axis and run welded, "
+             "outside the accumulator's way out, to the rear upper rail's "
+             "node at the harness struts; two stays more run from the foot "
+             "of a post under the top's centre to the rear plane's top "
+             "corners", "rule": "T 3.11.3",
              "x_rear_mm": round(g.lay["x_rear"], 1),
              "x_rear_tsac_mm": round(g.lay["x_rear_tsac"], 1)},
-            {"choice": "accumulator lift-out path: the main hoop braces are "
-             "BOLTED at both ends, one M10 8.8 on the tube centreline (T "
+            {"choice": "accumulator lift-out path: the main hoop's top stays "
+             "are BOLTED at both ends, one M10 8.8 on the tube centreline (T "
              "3.16.4), as are the rear top cross, its V's and the harness "
              "plane V, and the harness struts (two M8 8.8 and washers an "
              "end, T 3.16.3: they crossed over the container); "
              "each is a tongue in the member's end between two cheeks "
              "welded to the node, open along the member's way out, and "
-             "checked at 30 kN (T 3.16.1). Routing the "
-             "braces outboard of the box is not possible from the hoop's "
-             "top, so bolting is the compliant and lighter choice",
+             "checked at 30 kN (T 3.16.1)",
              "rule": "T 3.16.4, T 3.16.3, T 3.16.1, EV 5.3.1"},
-            {"choice": "a V in the main hoop's plane from the top cross bar "
-             "to the harness nodes, and one below the SIS (firewall plane)",
+            {"choice": "a V in the main hoop's plane from the top post's foot "
+             "to the harness nodes, a crosspiece from there to each brace's "
+             "head, and a V below the SIS (firewall plane)",
              "rule": "SES MH (design requirement)"},
             {"choice": "floor: cross members only at lower-wishbone "
              "stations, diagonals only in the footwell; a bonded floor panel "
@@ -1107,9 +1109,11 @@ def main():
              "at the hoops' feet and the rear bay's lower corners "
              "(translations): the car's structural corners",
              "rule": "T 4.5.3, T 4.5.4, T 5.5.2, T 5.7.3, SES MH, EV 5.5.8"},
-            {"choice": "the main hoop braces and the main hoop plane V meet "
-             "at the top's centre, where the SES load is put; the V's feet "
-             "on the hoop's legs at the harness bar", "rule": "SES MH"},
+            {"choice": "the SES load goes from the top's centre down a short "
+             "post inside the ring-shaped TSAL to the foot where the V, the "
+             "crosspieces and the stays meet: nothing else leaves the top's "
+             "centre, so nothing but the hoop hides the lamp",
+             "rule": "SES MH, EV 4.10.8"},
             {"choice": "the shoulder harness bar as low as T 5.5.5 allows "
              f"with 3 deg to spare ({F.BELT_DEG:g} deg down): its struts "
              "take more of the belts' pull along their length",

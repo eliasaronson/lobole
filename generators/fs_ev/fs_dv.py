@@ -46,13 +46,13 @@ from fs_systems import bought, made, rect, tab, HOLE   # noqa: E402
 CAMERA = {"part": "AS camera (Stereolabs ZED 2i)", "w": 175.25, "h": 30.25,
           "d": 43.1, "mass_g": 166.0, "baseline": 120.0, "lens_r": 8.0,
           "url": "https://www.stereolabs.com/products/zed-2"}
-# its centre off the centreline to the left: ahead of the hoop it is in
-# the TSAL's line to the front-left eyes (the lamp is behind the hoop at
-# y -90), so it stands clear of the lamp's y and low enough (its top 28 mm
-# under the lens's rays: README "The driverless hardware") that a line
-# from the lens to an eye 1.6 m up passes over it
+# on the hoop plane's left crosspiece, UNDER the TSAL's lens (its bottom
+# 1065): a line from the lens to an eye 1.6 m up only rises, so whatever
+# stays under the lens's bottom is in none of them. (On the hoop's top bar
+# the bracket hung across the lens and hid 184 directions of EV 4.10.8.)
 CAMERA_Y = 45.0
-CAMERA_Z0 = 1038.0          # the shelf's top: the camera's underside
+CAMERA_Z0 = 1030.0          # the shelf's top: the camera's underside, its
+#                             top 4.7 mm under the lens's bottom
 CAMERA_SHELF_T = 3.0
 
 # --- the ASSIs ----------------------------------------------------------------
@@ -61,13 +61,14 @@ CAMERA_SHELF_T = 3.0
 # yellow, T 14.9.1) on a ring board inside, diffused by the lens.
 ASSI = {"lens_r": 28.0, "lens_h": 40.0, "foot_h": 5.0, "cap_h": 4.0,
         "wall": 2.0, "mass_g": 75.0}
-ASSI_SIDE_Z = 800.0         # the side lamps' shelf (T 14.9.2: 600 mm up to
-#                             160 under the hoop's top, 971), the lamp
-#                             hung under its tab on the brace: the brace
-#                             runs just under the surface envelope's top
-#                             (T 11.12.3), so a lamp standing ON it is
-#                             outside; further back (x 1450) it stood in
-#                             the rear wing's main element
+ASSI_SIDE_Z = 720.0         # the side lamps' shelf (T 14.9.2: 600 mm up to
+#                             160 under the hoop's top, 971), the lamp hung
+#                             under its tab on the stay: ON it, it stood
+#                             outside the surface envelope (T 11.12.3). At
+#                             800 the hoop's brace, 120 mm outboard, ran
+#                             across the lens in side view; here it passes
+#                             under it. Further back (x 1450) is the rear
+#                             wing's main element
 ASSI_REAR_Z = 381.0         # the rear lamp's shelf (T 14.9.2: its lens
 #                             from 100 mm over the brake light's top, 284:
 #                             102 here; at 107 its cap stood 0.5 mm out of
@@ -117,9 +118,9 @@ def _lamp(D, part, c, z0, look_lens=SH.LENS_CLEAR, scr_dy=20.0, h=None):
 
 
 def camera(D, g):
-    """The ZED 2i ahead of the main hoop's top bar, on a 6061 angle bolted
-    to a tab welded to the bar's front."""
-    xm, ztop = g.lay["x_mh"], g.lay["z_mh_top"]
+    """The ZED 2i ahead of the main hoop, on a 6061 angle bolted to a tab
+    welded to the front of the hoop plane's left crosspiece."""
+    xm = g.lay["x_mh"]
     CP, CB, CT = (CAMERA["part"], "AS camera bracket",
                   "AS camera tab (frame weld-on)")
     D.part(CP, "plastic_black", bought(
@@ -128,14 +129,16 @@ def camera(D, g):
         "(datasheet); a 1/4-20 UNC insert underneath"),
         mass_g=CAMERA["mass_g"])
     D.part(CB, "aluminum_6061_t6", made("machined", "6061-T6 angle: a "
-           "flange on the hoop's tab and a 3 mm shelf under the camera "
+           "flange on the crosspiece's tab, a 3 mm shelf under the camera "
            "(its 1/4-20 thumb screw through it); drawing"), drawing=True)
     D.part(CT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
-    # the tab on the top bar's front face, reaching down (b: -z)
-    # (its inner hole 33 mm off the centreline: at 13 its nut met the
-    # main hoop's V, which leaves the top bar's middle behind the tab)
-    tb = tab(D, g, CT, "Main hoop", (xm, CAMERA_Y, ztop), (-1, 0, 0), [24.0],
+    # the tab on the crosspiece's front face, reaching down (b: -z)
+    # (its inner hole 33 mm off the centreline, clear of the V beside it)
+    m = FS.member(g, "MH crosspiece L")
+    P = [np.asarray(q, float) for q in m["points"]]
+    P = P[0] + (P[-1] - P[0]) * (CAMERA_Y - P[0][1]) / (P[-1][1] - P[0][1])
+    tb = tab(D, g, CT, "MH crosspiece L", tuple(P), (-1, 0, 0), [24.0],
              hole_a=(-12.0, 32.0), size="M5", name="camera tab",
              b_hint=(0, 0, -1))
     face = float(tb["o"][0])          # the tab's front face
@@ -145,11 +148,12 @@ def camera(D, g):
     z_sh = CAMERA_Z0 - CAMERA_SHELF_T
     y0 = CAMERA_Y - CAMERA["w"] / 2.0 + 10.0
     y1 = CAMERA_Y + CAMERA["w"] / 2.0 - 10.0
-    fz1 = max(hz) + 10.0
-    D.body(CB, SH.rplate("flange", (fl0, y0, z_sh), (0, 1, 0), (0, 0, 1),
-                         rect(0.0, y1 - y0, 0.0, fz1 - z_sh), CAMERA_SHELF_T,
-                         radii=[0.0, 0.0, 4.0, 4.0],
-                         holes=[(y_ - y0, z_ - z_sh, HOLE["M5"])
+    # the flange hangs under the shelf, down over the tab's holes
+    fz0 = min(hz) - 10.0
+    D.body(CB, SH.rplate("flange", (fl0, y0, fz0), (0, 1, 0), (0, 0, 1),
+                         rect(0.0, y1 - y0, 0.0, CAMERA_Z0 - fz0),
+                         CAMERA_SHELF_T, radii=[4.0, 4.0, 0.0, 0.0],
+                         holes=[(y_ - y0, z_ - fz0, HOLE["M5"])
                                 for y_, z_ in zip(hy, hz)]))
     x0 = fl0 - CAMERA["d"]
     D.body(CB, SH.rplate("shelf", (x0, y0, z_sh), (1, 0, 0), (0, 1, 0),
@@ -159,7 +163,7 @@ def camera(D, g):
                                  CAMERA_Y - y0, 7.0)]))
     for y_, z_ in zip(hy, hz):
         D.bolt((fl0, y_, z_), (1, 0, 0), CAMERA_SHELF_T + tb["t"],
-               why="camera bracket to its tab on the main hoop")
+               why="camera bracket to its tab on the hoop's crosspiece")
     # the camera: a rounded aluminium body, its two lenses forward
     cx0, cx1 = x0, fl0
     D.body(CP, SH.rplate("body", (cx0, CAMERA_Y - CAMERA["w"] / 2.0,
@@ -197,9 +201,11 @@ def _point_on(g, mname, z):
 
 def side_assis(D, g):
     """The two side ASSIs (T 14.9.2: one each side behind the driver's
-    compartment, 600 mm up to 160 under the hoop's top): on each main hoop
-    brace, a lamp on an angle hung from a tab on the brace's outboard side,
-    its cap under the brace's height. Left built, right mirrored."""
+    compartment, 600 mm up to 160 under the hoop's top): on each of the
+    main hoop's top stays, a lamp on an angle hung from a tab on the stay's
+    outboard side, its cap under the stay's height. (The hoop's braces are
+    the RPE's own edge since round 26: a lamp outboard of them stands
+    outside it, T 3.8.7.) Left built, right mirrored."""
     LP, LA, LT = ("AS status indicator (side)", "AS status indicator arm",
                   "AS status indicator tabs (frame weld-on)")
     D.part(LP, "petg", made("printed", "PETG foot and cap (black, T 11.10), "
@@ -207,13 +213,13 @@ def side_assis(D, g):
            "board bought to the team's drawing"), mirror=True,
            print_process=("fdm", "petg"))
     D.part(LA, "aluminum_6061_t6", made("machined", "6061-T6 angle: a "
-           "flange on the brace's tab, a 5 mm shelf under the lamp; "
+           "flange on the stay's tab, a 5 mm shelf under the lamp; "
            "drawing"), mirror=True, drawing=True)
     D.part(LT, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
     zs = ASSI_SIDE_Z
-    P = _point_on(g, "MH brace L", zs + 80.0)
-    tb = tab(D, g, LT, "MH brace L", tuple(P), (0, 1, 0), [24.0, 44.0],
+    P = _point_on(g, "MH top stay L", zs + 80.0)
+    tb = tab(D, g, LT, "MH top stay L", tuple(P), (0, 1, 0), [24.0, 44.0],
              hole_a=(0.0,), size="M5", name="side ASSI tab",
              b_hint=(0, 0, -1))
     face = float(tb["o"][1])
@@ -241,8 +247,8 @@ def side_assis(D, g):
                              HOLE["M4"]) for s in (-1.0, 1.0)]))
     for x_, z_ in zip(hx, hz):
         D.bolt((x_, face + ARM_T, z_), (0, -1, 0), ARM_T + tb["t"],
-               both=True, why="side ASSI arm to its tab on the main hoop "
-               "brace")
+               both=True, why="side ASSI arm to its tab on the main hoop's "
+               "top stay")
     lamp = _lamp(D, LP, c, zs, scr_dy=20.0)
     for x_, y_ in lamp["screws"]:
         D.bolt((x_, y_, zs - ARM_T), (0, 0, 1), ARM_T, nut=False,
