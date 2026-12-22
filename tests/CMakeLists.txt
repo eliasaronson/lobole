@@ -1714,7 +1714,10 @@ set_tests_properties(lossy_open_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME feature_limit_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/feature_limit_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(feature_limit_smoke PROPERTIES TIMEOUT 180)
+# asan_slow: it reads all 50 000 features ten times, 25 s a read under ASan;
+# the limit's own code runs there in test_reader_cases.cpp.
+set_tests_properties(feature_limit_smoke PROPERTIES LABELS asan_slow
+                     TIMEOUT 180)
 
 # V4 compare_geometry: boolean-diff metrics, golden-file compare, diff-solid
 # export, occurrence compare. Headless.
@@ -2868,12 +2871,14 @@ add_test(NAME action_matrix_selftest
                  --self-test)
 set_tests_properties(action_matrix_selftest PROPERTIES TIMEOUT 60)
 # Random designs: a fixed list of seeds that must stay clean (with the
-# fuzzer's own self-test first), and every minimised case replayed.
+# fuzzer's own self-test first), and every minimised case replayed. The seeds
+# are asan_slow: 40 designs with every metamorphic check run past the timeout
+# there, and the corpus's cases put the same checks under ASan.
 add_test(NAME fuzz_seeds_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_seeds_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(fuzz_seeds_smoke PROPERTIES
-                    LABELS slow PROCESSORS 4 TIMEOUT 180)
+                    LABELS "slow;asan_slow" PROCESSORS 4 TIMEOUT 180)
 add_test(NAME fuzz_corpus_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus_smoke.py
                  $<TARGET_FILE:designer>)
