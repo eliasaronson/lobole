@@ -291,7 +291,7 @@ tree has an **Appearance** submenu for the first three and **Painted**.
 ### Painted
 
 A colour over a material with a figure is a TINT: stained pine keeps its
-grain, and a red carbon panel its weave. Paint covers. `painted: true` (vNEXT,
+grain, and a red carbon panel its weave. Paint covers. `painted: true` (v312,
 with a `color`, refused without one) puts a plain matt dielectric of that
 colour in place of everything the material looks like: its pattern, metal,
 brushing, clear coat and transparency. The other fields then describe the

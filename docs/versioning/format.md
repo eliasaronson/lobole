@@ -442,6 +442,7 @@ here; the golden corpus and git history cover them.
 | 309 | **A thermal load that is a field of position** ([the thermal load](../simulation/README.md#the-thermal-load-on-a-static-study)): a static study's `thermal_load` may be `{field_c, stress_free_c}`, `field_c` the text of an expression of `x_mm`, `y_mm` and `z_mm` (a node's coordinates in the part's frame) and the document's variables. Exactly one of `from_study`, `uniform_c` and `field_c` is there. Golden `v309-thermal-field`. |
 | 310 | Material slug `aluminum_5052_h32`, a sheet-metal material too ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `v310-material-5052-h32`. |
 | 311 | An appearance (`appearance`, and each `face_appearance`) may carry a finish: `anisotropy`, `brush` (`linear`/`circular`), `brush_axis`, `clearcoat`, `clearcoat_roughness` ([finishes](../rendering/materials.md#finishes)); absent = the material's. Golden `v311-appearance-finish` |
+| 312 | An appearance (`appearance`, and each `face_appearance`) may be `painted: true`: paint of its `color`, which must be there, over the material's own look ([painted](../rendering/materials.md#painted)); absent = not. Golden `v312-appearance-painted` |
 
 ## Pending changes
 
@@ -451,7 +452,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | An appearance (`appearance`, and each `face_appearance`) may be `painted: true`: paint of its `color`, which must be there, over the material's own look ([painted](../rendering/materials.md#painted)); absent = not. Golden `vNEXT-appearance-painted` |
 
 ## Paths in a project
 

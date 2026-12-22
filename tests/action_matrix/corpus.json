@@ -1377,9 +1377,9 @@
       "source": "tests/golden/v311-appearance-finish.json"
     },
     {
-      "design": "golden/vNEXT-appearance-painted",
+      "design": "golden/v312-appearance-painted",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-appearance-painted.json"
+      "source": "tests/golden/v312-appearance-painted.json"
     },
     {
       "design": "generator/gear",

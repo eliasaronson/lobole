@@ -1416,7 +1416,7 @@ json AppearanceToJson(const Appearance& ap) {
     a["clearcoat"] = *ap.clearcoat;
   if (ap.clearcoatRoughness)
     a["clearcoat_roughness"] = *ap.clearcoatRoughness;
-  if (ap.painted) // vNEXT; omit when not
+  if (ap.painted) // v312; omit when not
     a["painted"] = true;
   return a;
 }
@@ -1459,7 +1459,7 @@ Appearance AppearanceFromJson(const json& a) {
                                v.dump());
     ap.brushAxis = glm::normalize(axis);
   }
-  ap.painted = a.value("painted", false); // absent (pre-vNEXT) = not
+  ap.painted = a.value("painted", false); // absent (pre-v312) = not
   if (ap.painted && !ap.color)
     throw std::runtime_error("appearance painted needs a color: the paint's");
   return ap;

@@ -46,7 +46,7 @@ struct Appearance {
   // ... and a clear coat.
   std::optional<float> clearcoat;          // 0..1
   std::optional<float> clearcoatRoughness; // 0..1
-  // Painted in `color` (vNEXT), which must be set: the paint hides the
+  // Painted in `color` (v312), which must be set: the paint hides the
   // material's own look, its pattern, metal, brushing and clear coat, where a
   // colour alone tints it (stained pine, blue HDPE). The fields above then
   // say what the PAINT is like, over a plain matt one.
