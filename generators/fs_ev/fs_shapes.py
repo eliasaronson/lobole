@@ -68,7 +68,9 @@ LENS_RED = {"color": [0.6, 0.01, 0.01], "roughness": 0.1, "metallic": 0.0}
 LENS_CLEAR = {"color": [0.8, 0.8, 0.8], "roughness": 0.05, "metallic": 0.0}
 SCREEN = {"color": [0.004, 0.006, 0.01], "roughness": 0.05,
           "metallic": 0.0}
-SUEDE = {"color": [0.02, 0.02, 0.02], "roughness": 0.95, "metallic": 0.0}
+# a covering, over a carbon part: `painted` hides the weave under it
+SUEDE = {"color": [0.02, 0.02, 0.02], "roughness": 0.95, "metallic": 0.0,
+         "painted": True}
 COPPER = {"color": [0.7, 0.35, 0.18], "roughness": 0.3, "metallic": 1.0}
 
 

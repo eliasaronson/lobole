@@ -1064,6 +1064,19 @@ void DrawFeatureTreePanel(AppState& state) {
             }
             if (ImGui::IsItemDeactivatedAfterEdit())
               endEdit();
+            // Paint has a colour of its own: the one shown, until picked.
+            bool painted = ap.painted;
+            if (ImGui::Checkbox("Painted", &painted)) {
+              Appearance next = ap;
+              next.painted = painted;
+              if (painted)
+                next.color = color;
+              apply(next);
+              endEdit();
+            }
+            if (ImGui::IsItemHovered())
+              ImGui::SetTooltip("Paint hides the material's weave, grain and "
+                                "metal; a colour alone tints them.");
             if (ImGui::SliderFloat("Roughness", &rough, 0.0f, 1.0f)) {
               Appearance next = ap;
               next.roughness = rough;

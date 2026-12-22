@@ -1377,6 +1377,11 @@
       "source": "tests/golden/v311-appearance-finish.json"
     },
     {
+      "design": "golden/vNEXT-appearance-painted",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-appearance-painted.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

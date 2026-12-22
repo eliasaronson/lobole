@@ -10,8 +10,8 @@
 namespace ui {
 
 namespace {
-// A neutral dielectric carrying `color`: what an override paints on a body
-// with no physical material, so a colour-only override does not inherit
+// A neutral dielectric carrying `color`: paint, and what an override gives a
+// body with no physical material, so a colour-only one does not inherit
 // DEFAULT's metal.
 CADMaterials::MaterialProperties NeutralWith(CADMaterials::MaterialProperties m,
                                              const glm::vec3& color) {
@@ -20,12 +20,15 @@ CADMaterials::MaterialProperties NeutralWith(CADMaterials::MaterialProperties m,
   m.roughness = 0.6f;
   m.specular = 0.5f;
   m.reflectance = 0.04f;
+  m.transmission = 0.0f;
   m.pattern = CADMaterials::SurfacePattern::Flat;
   m.finish = {};
   return m;
 }
 
 void Apply(CADMaterials::MaterialProperties& mat, const Appearance& a) {
+  if (a.painted) // over whatever the material looks like
+    mat = NeutralWith(mat, a.color.value_or(mat.baseColor));
   if (a.color)
     mat.baseColor = *a.color;
   if (a.roughness)

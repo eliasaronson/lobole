@@ -1537,7 +1537,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "circular (turned, spun), brush_axis? [x,y,z] in the body's own frame "
      "(default: a sheet's length, a turned part's axis), clearcoat? 0..1 and "
      "clearcoat_roughness? 0..1 (lacquer or resin over the surface; car "
-     "paint is a colour with clearcoat 1, clearcoat_roughness 0.05)}. Unset "
+     "paint is a colour with clearcoat 1, clearcoat_roughness 0.05), "
+     "painted?: bool (with `color`: paint that HIDES the material's weave, "
+     "grain, metal, brushing and coat, where a colour alone tints them; the "
+     "other fields then say what the paint is like, unset a matt one)}. Unset "
      "fields inherit from the "
      "material; passing NO "
      "optional fields clears the override. Never affects mass/FEM/BOM, and "
@@ -1551,7 +1554,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "anisotropy?:number, body?:int, body_name?:string, brush?:string, "
      "brush_axis?:number[3], clearcoat?:number, clearcoat_roughness?:number, "
      "color?:number[3], element?:string, "
-     "feature_id?:int, metallic?:number, roughness?:number",
+     "feature_id?:int, metallic?:number, painted?:bool, roughness?:number",
      remote::NeedsPart, remote::Returns<AppearanceSet>()},
     {"set_rollback",
      "Move the rollback bar: only features before it regenerate. Takes "
@@ -3876,6 +3879,12 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                  "frame; got " +
                                  v.dump());
       ap.brushAxis = glm::normalize(axis);
+    }
+    if (p.contains("painted")) {
+      ap.painted = p.at("painted").get<bool>();
+      if (ap.painted && !ap.color)
+        throw std::runtime_error(
+            "painted needs a color [r,g,b] (LINEAR 0..1): the paint's");
     }
     // A FACE of the body (v164): `element` names it, as list_elements does,
     // on the body `f` created — a face a later cut made included. Checked

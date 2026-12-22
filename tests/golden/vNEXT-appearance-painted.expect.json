@@ -1,0 +1,26 @@
+{
+  "features": 2,
+  "bodies": 2,
+  "volumes": [
+    1600.0,
+    1600.0
+  ],
+  "appearance_finish": [
+    [
+      "Painted panel",
+      "appearance",
+      {
+        "painted": true,
+        "clearcoat": 1.0
+      }
+    ],
+    [
+      "Panel with a painted face",
+      "face_appearance",
+      {
+        "element": "2/face5",
+        "painted": true
+      }
+    ]
+  ]
+}

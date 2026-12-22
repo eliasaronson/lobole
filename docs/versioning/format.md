@@ -451,6 +451,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An appearance (`appearance`, and each `face_appearance`) may be `painted: true`: paint of its `color`, which must be there, over the material's own look ([painted](../rendering/materials.md#painted)); absent = not. Golden `vNEXT-appearance-painted` |
 
 ## Paths in a project
 

@@ -1877,6 +1877,8 @@ StateLook StateLookOf(const Appearance& look) {
     out.clearcoat = *look.clearcoat;
   if (look.clearcoatRoughness)
     out.clearcoat_roughness = *look.clearcoatRoughness;
+  if (look.painted)
+    out.painted = true;
   return out;
 }
 
@@ -2890,7 +2892,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                            .brush = look.brush,
                            .brush_axis = look.brush_axis,
                            .clearcoat = look.clearcoat,
-                           .clearcoat_roughness = look.clearcoat_roughness});
+                           .clearcoat_roughness = look.clearcoat_roughness,
+                           .painted = look.painted});
         }
       }
       // Render/picking mesh id (used by select_face); ids change on

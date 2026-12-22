@@ -167,6 +167,12 @@ TEST_CASE("face_appearance round-trips and an empty entry is refused",
   CHECK(fa.look.color == a.color);
   CHECK(fa.look.roughness == a.roughness);
   CHECK_FALSE(fa.look.metallic.has_value());
+  CHECK_FALSE(fa.look.painted);
+
+  j["face_appearance"][0]["painted"] = true;
+  CHECK(DocumentIO::FeatureFromJson(j)->GetFaceAppearances()[0].look.painted);
+  j["face_appearance"][0].erase("color"); // paint of no colour
+  CHECK_THROWS(DocumentIO::FeatureFromJson(j));
 
   j["face_appearance"] = nlohmann::json::array({{{"element", "1/cap1"}}});
   CHECK_THROWS(DocumentIO::FeatureFromJson(j));
@@ -202,6 +208,34 @@ TEST_CASE("a face's look inherits from its body's, and its runs tile the "
   Appearance roughOnly;
   roughOnly.roughness = 0.1f;
   CHECK(ui::ResolveFaceLook(plainLook, roughOnly).Color() == plainLook.palette);
+
+  // Paint hides what the material looks like; a colour alone tints it.
+  Body panel;
+  panel.material = "carbon_fibre";
+  panel.appearance.color = glm::vec3(0.5f, 0, 0);
+  palette = 0;
+  const ui::BodyLook tinted = ui::ResolveBodyLook(panel, palette);
+  CHECK(tinted.mat.pattern == CADMaterials::SurfacePattern::Weave);
+  CHECK(tinted.mat.finish.clearcoat == 1.0f);
+  panel.appearance.painted = true;
+  const ui::BodyLook painted = ui::ResolveBodyLook(panel, palette);
+  CHECK(painted.Color() == glm::vec3(0.5f, 0, 0));
+  CHECK(painted.mat.pattern == CADMaterials::SurfacePattern::Flat);
+  CHECK(painted.mat.metallic == 0.0f);
+  CHECK(painted.mat.finish.clearcoat == 0.0f);
+  panel.appearance.clearcoat = 0.8f; // the paint's own
+  CHECK(ui::ResolveBodyLook(panel, palette).mat.finish.clearcoat == 0.8f);
+  // One painted face of a bare panel, and glass painted over.
+  Appearance paint;
+  paint.color = glm::vec3(0, 0, 1);
+  paint.painted = true;
+  panel.appearance = {};
+  const ui::BodyLook onFace =
+      ui::ResolveFaceLook(ui::ResolveBodyLook(panel, palette), paint);
+  CHECK(onFace.mat.pattern == CADMaterials::SurfacePattern::Flat);
+  panel.material = "glass";
+  panel.appearance = paint;
+  CHECK(ui::ResolveBodyLook(panel, palette).mat.transmission == 0.0f);
 
   // Faces 0..3, two triangles each; face 2 painted.
   const std::vector<uint32_t> triangleFaces{0, 0, 1, 1, 2, 2, 3, 3};

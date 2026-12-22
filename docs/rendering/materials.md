@@ -258,6 +258,7 @@ struct Appearance {                    // src/core/Feature.h
   std::optional<float> roughness;      // 0..1
   std::optional<float> metallic;       // 0..1
   // and a finish: anisotropy, brush, brushAxis, clearcoat, clearcoatRoughness
+  bool painted;                        // `color` hides the material's own look
 };
 ```
 
@@ -270,7 +271,7 @@ struct Appearance {                    // src/core/Feature.h
   import) → material → appearance fields on top. A colour-only override on a
   body with no material resolves against a neutral dielectric (metallic 0,
   roughness 0.6), not `DEFAULT`'s metal. Overriding the colour of a patterned
-  material keeps the pattern.
+  material keeps the pattern; [painting](#painted) it does not.
 - The merge edits CPU-resolved values, so the push constant does not grow.
 - Mass properties, FEM and the BOM read `Body::material` only (or, in an
   assembly, the placement's `material`, which overrides every body's); an
@@ -282,10 +283,22 @@ struct Appearance {                    // src/core/Feature.h
   near the photograph — no extra darkening.
 
 `set_appearance {feature_id | body, color?, roughness?, metallic?,
-anisotropy?, brush?, brush_axis?, clearcoat?, clearcoat_roughness?}` sets it;
-no optional field clears it; a colour given as 0..255 is refused with a hint.
-`get_state` echoes it per body; the body context menu in the feature tree has
-an **Appearance** submenu for the first three.
+anisotropy?, brush?, brush_axis?, clearcoat?, clearcoat_roughness?, painted?}`
+sets it; no optional field clears it; a colour given as 0..255 is refused with
+a hint. `get_state` echoes it per body; the body context menu in the feature
+tree has an **Appearance** submenu for the first three and **Painted**.
+
+### Painted
+
+A colour over a material with a figure is a TINT: stained pine keeps its
+grain, and a red carbon panel its weave. Paint covers. `painted: true` (vNEXT,
+with a `color`, refused without one) puts a plain matt dielectric of that
+colour in place of everything the material looks like: its pattern, metal,
+brushing, clear coat and transparency. The other fields then describe the
+paint: gloss car paint is `{color, painted: true, clearcoat: 1,
+clearcoat_roughness: 0.05}`. On a [face](#a-face-of-its-own) it covers that
+face alone. The mass, FEM and BOM still see the material under it. In the
+menu, ticking **Painted** paints the colour shown.
 
 ### A face of its own
 

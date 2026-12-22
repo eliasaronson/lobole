@@ -1,0 +1,55 @@
+{
+  "format": "designer-document",
+  "version": 312,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Painted panel",
+      "id": 1,
+      "material": "carbon_fibre",
+      "appearance": {
+        "color": [
+          0.5,
+          0.02,
+          0.02
+        ],
+        "clearcoat": 1.0,
+        "clearcoat_roughness": 0.05,
+        "painted": true
+      },
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 40.0,
+      "height": 20.0,
+      "depth": 2.0
+    },
+    {
+      "type": "Box",
+      "name": "Panel with a painted face",
+      "id": 2,
+      "material": "carbon_fibre",
+      "face_appearance": [
+        {
+          "element": "2/face5",
+          "color": [
+            0.1,
+            0.1,
+            0.4
+          ],
+          "painted": true
+        }
+      ],
+      "position": [
+        0,
+        40,
+        0
+      ],
+      "width": 40.0,
+      "height": 20.0,
+      "depth": 2.0
+    }
+  ]
+}
