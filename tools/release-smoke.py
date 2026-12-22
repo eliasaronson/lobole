@@ -8,6 +8,8 @@
     tools/release-smoke.py --version 0.1.0 -- wine64 app/bin/lobole.exe
     tools/release-smoke.py --attach --port 8437      # a container already up
 
+It edits the app it is pointed at: `--attach` only to one that may be edited.
+
 Every release artifact goes through this in release.yml (and can be run on
 one by hand). Answering `ping` proves only that the binary starts; the two
 checks after it are the ones a broken package has failed before:
@@ -555,6 +557,10 @@ def main():
         return
     if args.attach == bool(args.cmd):
         ap.error("give either a command after -- or --attach")
+    # The package under test was started by nobody's tree (a container, Wine),
+    # and this script runs from a checkout, whose client only reads from such
+    # an instance (docs/scripting/README.md#the-instance-registry).
+    os.environ["LOBOLE_DRIVE_ANY_INSTANCE"] = "1"
 
     if args.version and args.cmd:
         out = subprocess.run(args.cmd + ["--version"], capture_output=True,

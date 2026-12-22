@@ -138,6 +138,12 @@ def _jsonable(value):
 # A client sends a call that changes anything only to an instance of its own
 # tree, so a session in one checkout cannot open its project in another's
 # instance, or edit what a human has open; a read goes anywhere.
+#
+# That a human's instance is read-only holds for a client run from a source
+# checkout, where agents work beside a human's window. An installed package
+# has no checkout around it: scripting the app its user opened is what it is
+# for, so it drives an instance nobody's tree owns, and still not another
+# tree's.
 
 DRIVE_ANY_ENV = "LOBOLE_DRIVE_ANY_INSTANCE"
 
@@ -153,16 +159,25 @@ def _tree_of(path):
     return str(p)
 
 
+def package_checkout():
+    """The source checkout this lobole package was imported from, or None
+    for an installed one."""
+    import pathlib
+    here = pathlib.Path(__file__).resolve()
+    if len(here.parents) > 2 and (here.parents[2] / ".git").exists():
+        return str(here.parents[2])
+    return None
+
+
 def caller_trees():
     """The trees this process speaks for: the checkout whose lobole package
     it imported (the one a script in a worktree runs, wherever it was
     started), the tree of its working directory, and LOBOLE_INSTANCE_OWNER
     when it was itself started on a tree's behalf."""
-    import pathlib
     trees = set()
-    here = pathlib.Path(__file__).resolve()
-    if len(here.parents) > 2 and (here.parents[2] / ".git").exists():
-        trees.add(str(here.parents[2]))
+    checkout = package_checkout()
+    if checkout:
+        trees.add(checkout)
     try:
         trees.add(_tree_of(os.getcwd()))
     except OSError:
@@ -231,8 +246,8 @@ class Client:
                  observer: ResponseObserver | None = None,
                  drive_any_instance: bool | None = None):
         """`drive_any_instance`: send calls that change something to an
-        instance another tree or a human started, which is refused
-        (ForeignInstance) otherwise. Unset, it follows
+        instance another tree started, or (from a source checkout) a human,
+        which is refused (ForeignInstance) otherwise. Unset, it follows
         LOBOLE_DRIVE_ANY_INSTANCE=1."""
         self._address = (host, port)
         if drive_any_instance is None:
@@ -362,7 +377,8 @@ class Client:
 
     def _check_owner(self, method):
         """Refuse `method`, before it is sent, when the instance on this
-        connection is not this tree's (ForeignInstance)."""
+        connection is not this tree's (ForeignInstance). An installed
+        package may also drive one that no tree owns: its user's."""
         if self._mine is True:
             return
         self._quiet = True
@@ -380,6 +396,8 @@ class Client:
                     owner = entry.get("owner")
         trees = caller_trees()
         if (owner and _tree_of(owner) in trees) or \
+                (isinstance(info, dict) and not owner and
+                 not package_checkout()) or \
                 _descends_from(pid, os.getpid()):
             self._mine = True
             return

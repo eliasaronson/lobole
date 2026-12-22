@@ -144,8 +144,9 @@ class DeviceLost(Refused):
 
 class ForeignInstance(Refused):
     """Refused by the CLIENT, before anything was sent: the call would change
-    an instance this tree did not start -- another worktree's, or one a human
-    launched (its registry entry and `ping` carry no `owner`). Only the
+    an instance this tree did not start -- another worktree's, or, for a
+    package run from a source checkout, one a human launched (its registry
+    entry and `ping` carry no `owner`; an installed package drives it). Only the
     methods that change nothing (lobole.rpc.READ_ONLY) reach such an
     instance; `Client(..., drive_any_instance=True)` or
     LOBOLE_DRIVE_ANY_INSTANCE=1 drives it anyway

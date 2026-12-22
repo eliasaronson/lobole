@@ -22,7 +22,9 @@ the app writes into its registry entry as `owner`, and:
   reads such an instance but is refused (ForeignInstance) any call that
   changes it -- open_project, new_project, an edit -- before it is sent,
   unless it says LOBOLE_DRIVE_ANY_INSTANCE=1; its own tree drives it; an
-  instance a human launched is read-only to every tree. A session in the
+  instance a human launched is read-only to every tree. An installed
+  package (no checkout around it) drives a human's instance, its user's,
+  and still not another tree's. A session in the
   main checkout once opened its project in a worktree agent's instance,
   whose later timings and stills were of the wrong car.
 
@@ -31,6 +33,7 @@ the state, config and run dirs.
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -92,8 +95,9 @@ print(json.dumps(out))
 """
 
 
-def drive(port, cwd, env, method="new_project", params="{}", anyway=False):
-    e = dict(env, PYTHONPATH=os.path.join(ROOT, "python"))
+def drive(port, cwd, env, method="new_project", params="{}", anyway=False,
+          package=os.path.join(ROOT, "python")):
+    e = dict(env, PYTHONPATH=package)
     e.pop("LOBOLE_INSTANCE_OWNER", None)
     e.pop("LOBOLE_DRIVE_ANY_INSTANCE", None)
     if anyway:
@@ -121,6 +125,11 @@ def main():
                LOBOLE_PORT_CLAIMS_DIR=os.path.join(tmp, "claims"),
                LOBOLE_RENDERER="none", LOBOLE_AUTOSAVE_S="0")
     env.pop("LOBOLE_INSTANCE_OWNER", None)
+    # The package as pip leaves it: no checkout around it.
+    installed = os.path.join(tmp, "venv", "lib", "site-packages")
+    shutil.copytree(os.path.join(ROOT, "python", "lobole"),
+                    os.path.join(installed, "lobole"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
     port = free_port()
     env["LOBOLE_PREVIEW_LOG"] = os.path.join(tmp, f"app-{port}.log")
     started = run([PREVIEW, "--start", str(port)], mine, env)
@@ -167,6 +176,11 @@ def main():
             expect(got["read"] and got["write"] == "refused" and
                    got["owner"] == os.path.realpath(mine),
                    f"{method} from another tree: {got}")
+        got = drive(port, theirs, env, "add_part", '{"name": "Theirs"}',
+                    package=installed)
+        expect(got["read"] and got["write"] == "refused" and
+               got["owner"] == os.path.realpath(mine),
+               f"an installed package on another tree's instance: {got}")
         expect("drive_any_instance" in got["message"],
                f"the refusal does not say how to drive it anyway: {got}")
         parts = lambda: [p["name"] for p in json.loads(run(
@@ -252,6 +266,14 @@ def main():
             expect(got["read"] and got["write"] == "refused" and
                    got["owner"] is None and "human" in got["message"],
                    f"a human's instance from {cwd}: {got}")
+        # But an installed package's user opened it to script it.
+        for n, cwd in enumerate((mine, theirs, ROOT)):
+            got = drive(port, cwd, env, "add_part",
+                        json.dumps({"name": f"Scripted {n}"}),
+                        package=installed)
+            expect(got["read"] and got["write"] == "sent",
+                   f"an installed package on its user's app from {cwd}: "
+                   f"{got}")
         for extra in ([], ["--force"]):
             refused = run([PREVIEW, "--stop", str(port)] + extra, mine, env)
             expect(refused.returncode != 0 and app.poll() is None,

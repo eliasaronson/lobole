@@ -163,7 +163,8 @@ an older build's registry entry where `ping` has none -- and compares it
 with the trees the caller speaks for: the checkout whose `lobole` package
 it imported, the git top level of its working directory, and
 `LOBOLE_INSTANCE_OWNER` when it was itself started on a tree's behalf. An
-instance that is not one of them, or has no owner, gets only the methods
+instance that is not one of them, or has no owner (the next paragraph
+says when), gets only the methods
 flagged `ReadOnly` in their MethodDoc row (`describe`'s `read_only`,
 `lobole.rpc.READ_ONLY`, held to their names by `tests/rpc_flags_gate.py`);
 anything else -- `open_project`, `new_project`, an edit, a camera move, a
@@ -176,6 +177,17 @@ against their own instance, or an agent the human told to. The MCP
 server's autostarted instance carries its tree (`lobole.client.mark_owned`,
 which a launcher of its own can use too). `tests/instance_owner_smoke.py`
 holds all of this.
+
+**An installed package drives its user's app.** The rule about instances
+with no owner protects a human's window from agents working in a checkout,
+so it holds only for a client whose `lobole` package was imported from one
+(`lobole.client.package_checkout`, a `.git` beside `python/`). An installed
+package, and the MCP server run from it, changes an instance with no owner
+like any other script would: the app its user opened is what it is for. It
+is still refused on an instance some other tree owns.
+`tools/release-smoke.py` runs from a checkout against a package under test,
+so it sets `LOBOLE_DRIVE_ANY_INSTANCE=1` for itself: point `--attach` only
+at an app that may be edited.
 
 `ping` reports `port`, `mode`, `ui_actions`, `project`, `dirty`, `gpu`,
 `renderer` (how start-up got to that device — software, a fallback and
