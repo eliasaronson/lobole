@@ -1367,10 +1367,10 @@ def accelerator_pivot(d, D):
         return None
     c = (p["x"], p["y"], p["z"])
     h = p["half"]
-    # (fit_fastener {through, holes: "drill"} would drill and bolt in one
-    # call, but it walks the axis on past the far clevis into the brake
-    # pedal's 12 mm bore on the same line and refuses it; its `far_end`
-    # is a hole's rim, which an undrilled clevis has none of)
+    # (fit_fastener {through, holes: "drill", far_end: {at_mm}} would drill
+    # and bolt in one call, 1.2 s against 11.5, but of a part the axis
+    # passes twice, as these clevises, it drills the near ear only: the bolt
+    # stood in the far one, 679 mm3)
     M.drill(d, "Pedal box", [(c, (0, 1.0, 0), M.clearance_d("M12"),
                               -h - 1.0, h + 1.0)], "throttle pivot hole")
     d.call("set_active_part", part="Car")

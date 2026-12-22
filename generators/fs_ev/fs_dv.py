@@ -47,12 +47,12 @@ CAMERA = {"part": "AS camera (Stereolabs ZED 2i)", "w": 175.25, "h": 30.25,
           "d": 43.1, "mass_g": 166.0, "baseline": 120.0, "lens_r": 8.0,
           "url": "https://www.stereolabs.com/products/zed-2"}
 # on the hoop plane's left crosspiece, UNDER the TSAL's lens (its bottom
-# 1065): a line from the lens to an eye 1.6 m up only rises, so whatever
+# 1063.5): a line from the lens to an eye 1.6 m up only rises, so whatever
 # stays under the lens's bottom is in none of them. (On the hoop's top bar
 # the bracket hung across the lens and hid 184 directions of EV 4.10.8.)
 CAMERA_Y = 45.0
 CAMERA_Z0 = 1030.0          # the shelf's top: the camera's underside, its
-#                             top 4.7 mm under the lens's bottom
+#                             top 3.2 mm under the lens's bottom
 CAMERA_SHELF_T = 3.0
 
 # --- the ASSIs ----------------------------------------------------------------
@@ -134,12 +134,13 @@ def camera(D, g):
     D.part(CT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
     # the tab on the crosspiece's front face, reaching down (b: -z)
-    # (its inner hole 33 mm off the centreline, clear of the V beside it)
+    # (its inner hole 40 mm off the centreline: at 28 its screw and nut met
+    # the V, which leaves the post's foot beside the crosspiece)
     m = FS.member(g, "MH crosspiece L")
     P = [np.asarray(q, float) for q in m["points"]]
     P = P[0] + (P[-1] - P[0]) * (CAMERA_Y - P[0][1]) / (P[-1][1] - P[0][1])
     tb = tab(D, g, CT, "MH crosspiece L", tuple(P), (-1, 0, 0), [24.0],
-             hole_a=(-12.0, 32.0), size="M5", name="camera tab",
+             hole_a=(0.0, 40.0), size="M5", name="camera tab",
              b_hint=(0, 0, -1))
     face = float(tb["o"][0])          # the tab's front face
     hy = [float(h[1]) for h in tb["holes"]]

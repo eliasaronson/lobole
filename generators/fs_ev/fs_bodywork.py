@@ -2204,6 +2204,8 @@ def fasteners(g, P, floor=None):
                                   m.get("former") or 0.0)
             bends.append((m["name"], np.asarray(q[i], float),
                           t + TAB_W / 2.0 + 2.0))
+    from fs_systems import SHIELD
+    x_seal = (SHIELD["x_front"], SHIELD["x_front"] + 5.0)
     # nor on a bolted member's end: the tube stops at its joint, and the
     # joint is in the way of a tab on the tubes beside it
     import fs_lugs as J
@@ -2261,6 +2263,13 @@ def fasteners(g, P, floor=None):
                     continue
                 if nm.startswith("Floor closeout") and pl.at(*screw)[0] > \
                         X_FLOOR0 - SCREW_EDGE:
+                    continue
+                # nor where its nut meets the coolant shield's front seal,
+                # which runs up the side panel's inner face
+                xs_, _, z_s = pl.at(*screw)
+                if nm.startswith("Side panel") and \
+                        x_seal[0] - 6.0 < xs_ < x_seal[1] + 6.0 and \
+                        z_s < SHIELD["z_top"] + 6.0:
                     continue
                 # the tab's far corners inside the outline (its near edge
                 # may stand under the tube, past a panel's edge)

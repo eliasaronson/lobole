@@ -29,9 +29,11 @@ rivnuts and heat-set inserts stay modelled bodies with tapped holes (a
 becomes `fit_fastener {along}` on each panel's edge.
 
 The accelerator's pivot (`stage_systems.accelerator_pivot`, one drill
-and one bolt, 11.3 s) states where it ends: the line runs on past the far
-clevis into the brake pedal's 12 mm bore, so the call takes `far_end:
-{at_mm}` at the far clevis's outer face.
+and one bolt, 11.5 s; 1.2 as one call) states where it ends: the line runs
+on past the far clevis into the brake pedal's 12 mm bore, so the call takes
+`far_end: {at_mm}` at the far clevis's outer face. It waits for the app to
+drill both ears: of one part passed twice, `holes: "drill"` drills the
+first only.
 
 ## Files
 

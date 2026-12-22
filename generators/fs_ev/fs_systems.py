@@ -2232,12 +2232,14 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
 # no lower than 75 mm under it): a ring round the frame's post under the
 # hoop's top, its lens's top TSAL_LENS_BELOW under the hoop's axis (71 mm
 # under its highest point at the foot). Higher, the hoop's own bar hides the
-# lens 10-35 deg off its plane (100 directions at 20 mm); a wider lens is
-# hidden by the hoop's legs just outside the 10 deg its plane is excused (4
-# directions at 36 mm across)
-TSAL_LENS_BELOW = 41.0
+# lens 10-35 deg off its plane (100 directions at 20 mm); a wider or higher
+# lens is hidden by the hoop just outside the 10 deg its plane is excused
+# (at 10 deg exactly, 4 directions, with a 17 mm radius at 41)
+TSAL_LENS_BELOW = 42.5
 TSAL_LENS_H = 10.0
-TSAL_LENS_R = 17.0     # the post's 12.7, the LED strip, a 1.5 mm lens
+TSAL_LENS_R = 16.5     # the post's 12.7, 1 mm of core, the LED strip, a 1.5
+#                        mm lens
+TSAL_FOOT_H = 3.5
 
 # the fans' finger guards (T 7.3.5: no 12 mm object through; the TSAC's
 # also keep EV 4.5.1's 6 mm probe off what is live under them): round
@@ -3943,7 +3945,7 @@ def safety(D, g):
     # 4.10.8's reading"). Nothing over the lens is wider than it.
     TL = "TSAL"
     D.part(TL, "petg", made("printed", "PETG core and cap in two halves, a "
-           "34 mm polycarbonate ring lens in two halves; bonded round the "
+           "33 mm polycarbonate ring lens in two halves; bonded round the "
            "frame's post, two spiral retaining rings in the cap's grooves "
            "and an M3 set screw on the post; the LED strip board (red and "
            "green LEDs, EV 4.10.2/4.10.3) bought to the team's drawing"),
@@ -3952,11 +3954,11 @@ def safety(D, g):
     hoop_hi = ztop + member(g, "Main hoop")["od"] / 2.0
     post = member(g, "MH top post")
     rp = post["od"] / 2.0
-    lens_r, foot_h, lens_h = TSAL_LENS_R, 5.0, TSAL_LENS_H
+    lens_r, foot_h, lens_h = TSAL_LENS_R, TSAL_FOOT_H, TSAL_LENS_H
     lz0 = ztop - TSAL_LENS_BELOW - lens_h      # the lens's bottom
     z0 = lz0 - foot_h
     zt_ = ztop - member(g, "Main hoop")["od"] / 2.0 - 4.0
-    rb = rp + 1.5                              # the board's seat
+    rb = rp + 1.0                              # the board's seat
     D.body(TL, SH.rev("core", (xm, 0.0, z0), (0, 0, 1),
                       [(rp, 0.0), (lens_r, 0.0), (lens_r, foot_h),
                        (rb, foot_h), (rb, foot_h + lens_h),
