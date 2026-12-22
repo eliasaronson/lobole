@@ -1982,8 +1982,14 @@ bool SwapDisplayPoseRoutes(AppState& state) {
     if (state.outlineRenderer && row.outlineId != 0) {
       if (t->outlineAsset == 0)
         OutlineAssetFor(state, *t);
-      state.outlineRenderer->RemoveMesh(row.outlineId);
-      row.outlineId = state.outlineRenderer->AddInstance(t->outlineAsset, xf);
+      // A route drawn as the pose before drew it keeps its placement: taking
+      // one out waits for the GPU to finish every frame in flight.
+      if (state.outlineRenderer->AssetIdOf(row.outlineId) == t->outlineAsset) {
+        state.outlineRenderer->SetMeshTransform(row.outlineId, xf);
+      } else {
+        state.outlineRenderer->RemoveMesh(row.outlineId);
+        row.outlineId = state.outlineRenderer->AddInstance(t->outlineAsset, xf);
+      }
     }
     if (state.faceSelector && t->pick) {
       state.faceSelector->RemoveMesh(row.meshId);

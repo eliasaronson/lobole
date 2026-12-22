@@ -1001,6 +1001,11 @@ void OutlineRenderer::RemoveMesh(uint32_t meshId) {
   m_meshes.Remove(meshId);
 }
 
+uint32_t OutlineRenderer::AssetIdOf(uint32_t meshId) const {
+  const OutlineMesh* mesh = MeshOf(meshId);
+  return mesh ? mesh->assetId : 0;
+}
+
 void OutlineRenderer::SetMeshTransform(uint32_t meshId,
                                        const glm::mat4& transform) {
   if (OutlineMesh* mesh = MeshOf(meshId)) {

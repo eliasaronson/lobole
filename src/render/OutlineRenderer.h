@@ -109,6 +109,8 @@ public:
   void UpdateMesh(uint32_t meshId, const std::vector<Vertex3D>& vertices,
                   const std::vector<uint32_t>& indices);
   void RemoveMesh(uint32_t meshId);
+  // The shape a placement draws, 0 when there is no such placement.
+  uint32_t AssetIdOf(uint32_t meshId) const;
   void SetMeshTransform(uint32_t meshId, const glm::mat4& transform);
   // Drawn or not, keeping its buffers: a part an assembly sequence's
   // playback has not put in yet (ui/SequencePlayback.h).
