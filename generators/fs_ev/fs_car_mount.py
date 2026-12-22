@@ -864,7 +864,8 @@ def build_mount_parts(d, rows):
     yb = abs(bs["points"][0][1])
     xa = xbk - 18.0
     nose = []
-    zs = (220.0, 240.0)
+    # (95-115 mm over the nose's rear section's bottom: they moved with it)
+    zs = (rr["z"][0] + 95.0, rr["z"][0] + 115.0)
     # the side front panel starts at the bulkhead's face (its outline on
     # its inner face); it leans, so its outer skin stands ahead of that
     # face, where the bracket's outboard corner was: outboard of the
