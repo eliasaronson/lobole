@@ -2665,7 +2665,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(error);
     ui::InvalidateConflicts(state);
     const auto after = ProjectMerge::Scan(state.projectPath);
-    return remote::Answer(ConflictResolved{after.NeedsDecision()});
+    return remote::Answer(ConflictResolved{size_t(after.NeedsDecision())});
   }
   if (m == "merge_finish") {
     std::string error;
