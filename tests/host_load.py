@@ -27,9 +27,12 @@ under test) -- averaged over a quarter of the CPUs, or a compiler ran. The
 1-minute load average cannot answer that: the app's own job threads raise
 it. The rest of the test runs either way.
 """
+import ctypes
 import glob
 import json
 import os
+import subprocess
+import sys
 import time
 
 HZ = os.sysconf("SC_CLK_TCK")
@@ -44,6 +47,48 @@ def _read(path, default=None):
             return f.read()
     except OSError:
         return default
+
+
+# macOS has no /proc: the machine's total comes from Mach, a process's from
+# `ps`. Without them every machine read as idle, and a check that lost its
+# CPU to the tests beside it failed instead of being skipped.
+MAC = sys.platform == "darwin"
+
+
+def _ps(*args):
+    try:
+        return subprocess.run(["ps", *args], capture_output=True, text=True,
+                              timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def mac_ticks():
+    """host_statistics(HOST_CPU_LOAD_INFO): user, system, idle and nice
+    ticks since boot, over every CPU."""
+    lib = ctypes.CDLL(None)
+    lib.mach_host_self.restype = ctypes.c_uint
+    lib.host_statistics.argtypes = [
+        ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint)]
+    ticks = (ctypes.c_uint * 4)()
+    count = ctypes.c_uint(4)
+    if lib.host_statistics(lib.mach_host_self(), 3, ticks,
+                           ctypes.byref(count)) != 0:
+        raise OSError("host_statistics(HOST_CPU_LOAD_INFO) failed")
+    return list(ticks)
+
+
+def ps_time_s(text):
+    """Seconds in ps's TIME column: [[DD-]HH:]MM:SS[.cc]."""
+    text = text.strip()
+    if not text:
+        return 0.0
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + (int(days) * 86400 if days else 0)
 
 
 def load1():
@@ -65,6 +110,9 @@ def busy_limit(cpus=None):
 def cpu_busy_s():
     """Seconds of CPU every process on the machine has used since boot
     (/proc/stat: user, nice, system, irq, softirq, steal)."""
+    if MAC:
+        user, system, _idle, nice = mac_ticks()
+        return (user + system + nice) / HZ
     f = (_read("/proc/stat") or "cpu 0").splitlines()[0].split()[1:]
     t = [int(x) for x in f] + [0] * 8
     return (t[0] + t[1] + t[2] + t[5] + t[6] + t[7]) / HZ
@@ -72,7 +120,10 @@ def cpu_busy_s():
 
 def proc_cpu_s(pid, children=False):
     """Seconds of CPU one process has used, every thread of it; with
-    `children`, also what its waited-for children used."""
+    `children`, also what its waited-for children used (not on macOS,
+    whose ps does not say)."""
+    if MAC:
+        return ps_time_s(_ps("-o", "time=", "-p", str(pid)))
     st = _read(f"/proc/{pid}/stat")
     if not st:
         return 0.0
@@ -101,6 +152,12 @@ def _procs():
 
 def compilers():
     found = []
+    if MAC:
+        for line in _ps("-A", "-o", "pid=,ucomm=").splitlines():
+            pid, _, comm = line.strip().partition(" ")
+            if comm.strip() in COMPILERS:
+                found.append(f"{comm.strip()}[{pid}]")
+        return sorted(found)
     for pid, d in _procs():
         comm = (_read(os.path.join(d, "comm")) or "").strip()
         if comm in COMPILERS:

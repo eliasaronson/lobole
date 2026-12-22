@@ -829,7 +829,8 @@ set_tests_properties(client_vanishes_smoke PROPERTIES TIMEOUT 120
 add_test(NAME answer_to_wrong_client_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/answer_to_wrong_client_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(answer_to_wrong_client_smoke PROPERTIES TIMEOUT 120)
+set_tests_properties(answer_to_wrong_client_smoke PROPERTIES TIMEOUT 120
+                     SKIP_RETURN_CODE 77)
 
 # A reference image is a PNG, JPEG or BMP up to 16384 px a side; anything else
 # is refused (src/common/ImageLimits.h).

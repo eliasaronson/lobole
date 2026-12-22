@@ -251,7 +251,8 @@ when the rest of the machine held under a quarter of the CPUs and no
 compiler ran, and otherwise a printed skip naming the cause ("18.3 of 22
 CPUs busy with other work"). A window under a second is judged on a fresh
 one-second sample, because `/proc/stat` counts in 10 ms ticks and a
-millisecond window reads one tick of anything as several CPUs. Which
+millisecond window reads one tick of anything as several CPUs. On macOS
+the same figures come from Mach and `ps`. Which
 checks are which: [testing.md](../ui/testing.md#tests-that-time-things).
 
 ## The history

@@ -150,6 +150,11 @@ def attempt(app):
 
 
 def main():
+    if sys.platform != "linux":
+        print("answer_to_wrong_client_smoke: which fd the app holds for a "
+              f"client is read from /proc, which {sys.platform} lacks; "
+              "skipped")
+        sys.exit(77)
     with launch(sys.argv[1]) as app:
         for k in range(ATTEMPTS):
             if attempt(app):

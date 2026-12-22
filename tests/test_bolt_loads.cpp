@@ -17,6 +17,7 @@
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
+#include "core/fem/Calculix.h"
 #include "core/fem/FemSolver.h" // StudyRuntime, InterfaceForce
 #include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
@@ -850,6 +851,11 @@ TEST_CASE("A preload the solver cannot honour is refused", "[bolts][fem]") {
     REQUIRE(st.sim->ReplaceStudy(std::move(s)));
   };
   SECTION("contact across the clamp") {
+    // Contact is CalculiX's, and without one the refusal is that it is not
+    // installed.
+    std::string why;
+    if (!fem::FindCalculix("", &why))
+      SKIP("no CalculiX here: " << why);
     st.sim->SetRoles(
         {{st.j.upper, fem::ParticipantRole::Meshed, ExprValue{0.0}},
          {st.j.lower, fem::ParticipantRole::Contact, ExprValue{0.0}}});
