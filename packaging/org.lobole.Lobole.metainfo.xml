@@ -78,6 +78,7 @@
           <li>Fixed: a chamfer on a many-sided outline, or where a convex and a concave edge meet, keeps to its planes</li>
           <li>Fixed: a Shell that opens a face level with the end of its cavity is cut open into it</li>
           <li>Fixed: a drafted face keeps its name, so an appearance on it stays</li>
+          <li>Fixed: verifying or playing a CAM job through a script refuses a cell size outside 0.05 to 5 mm, where a huge one checked nothing and answered</li>
           <li>Fixed: a length edit carries a shape that sits on the line's end instead of being refused</li>
           <li>Fixed: every shape in an imported file comes in, not only the first 500</li>
           <li>Fixed: a STEP's triangles-only solid comes in as a mesh body, and construction surfaces beside a solid are left out and named</li>
