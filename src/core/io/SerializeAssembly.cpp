@@ -3372,7 +3372,7 @@ AssemblyCut AssemblyCutFromJson(const json& j) {
   if (!assemblycut::KindFromName(kind, c.kind))
     throw std::runtime_error(what + ": unknown kind '" + kind +
                              "' (expected extrude or hole)");
-  c.on = j.value("on", uint64_t{0});
+  c.on = IdField(j, "on", false);
   const json& pj = j.at("plane");
   readctx::RefuseUnknownKeys(pj, {"origin", "normal", "x_dir"},
                              what + " plane");
@@ -3420,8 +3420,18 @@ AssemblyCut AssemblyCutFromJson(const json& j) {
     throw std::runtime_error(what + ": through_all is written only as true");
   c.bothSides = j.value("both_sides", false);
   c.depthMm = j.value("depth_mm", 0.0);
-  if (j.contains("targets"))
-    c.targets = j.at("targets").get<std::vector<uint64_t>>();
+  if (j.contains("targets")) {
+    const json& ids = j.at("targets");
+    if (!ids.is_array())
+      throw std::runtime_error(what + ": targets is a list of ids, not " +
+                               ids.type_name());
+    for (const json& t : ids) {
+      if (!readctx::IsWhole(t))
+        throw std::runtime_error(what + ": targets: " + t.dump() +
+                                 " is not an id");
+      c.targets.push_back(t.get<uint64_t>());
+    }
+  }
   if (const std::string why = assemblycut::Refusal(c); !why.empty())
     throw std::runtime_error(what + ": " + why);
   return c;

@@ -1,0 +1,11 @@
+{
+  "expect": "refused",
+  "family": "assembly-dir",
+  "id": "assembly-dir/v296-assembly-cuts/cuts/4-bolt-hole.json:json_liar:0",
+  "input": "tree.lob",
+  "message": [
+    "cuts/4-bolt-hole.json",
+    "on: 1.8446744073709552e+19 is not an id"
+  ],
+  "seed": 0
+}
