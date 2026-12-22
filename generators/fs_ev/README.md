@@ -5683,7 +5683,7 @@ turns from open (high speed, 0-4.3).
 | spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | Hyperco 18FS300 (52.5 N/mm, 300 lbf/in) |
 | preload collar, from the frame eye | 35.5 mm (1.7 mm of thread to spare) | 41.0 mm (6.8) |
 | spring installed / at full bump / solid | 100.3 / 74.2 / 48.5 mm | 95.2 / 69.1 / 46.2 |
-| bar (solid 4130), its arm's hole | 10.0 mm, 60 mm hole | 10.0 mm, 48 mm hole |
+| bar (solid 4130), its arm's hole | 9.5 mm, 60 mm hole | 9.5 mm, 48 mm hole |
 | low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
 | high-speed compression / rebound (turns from open) | 4.0 / 4.0 | 4.3 / 4.0 |
 
@@ -5796,10 +5796,11 @@ height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
 36 mm springs do not fit the body's thread at this damper's length; the
 18FS400 that would hold it puts the front's ride at 3.82 Hz. The wing
-stands at `fs_aero.GROUND_MIN` 53.6 (53.5 left 9.99 mm with AMK's
-inverter kit from its STEP; at 54.0 the main element came 9.7 mm under
-the AIP, inside T 3.19.4's 10): its lowest point is 44.1 mm at static
-and 10.1 mm over the road at 1.5 g from top speed, 10.1 under the AIP. (The braking
+stands at `fs_aero.GROUND_MIN` 54.3 (round 26; 53.6 before): its lowest
+point is 44.8 mm at static and 10.3 mm over the road at 1.5 g from top
+speed, 10.4 under the AIP, which went up 1 mm with the bulkhead's bottom
+member for it (T 3.19.4's 10; higher alone, the wing came inside it).
+(The braking
 case reads the front wing's own lowest point,
 `ground_clearance.front_wing_lowest_mm`.)
 

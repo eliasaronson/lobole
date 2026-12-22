@@ -787,14 +787,14 @@ def cost(judged):
 # fs_dynamics.py --solve chose this (its print is the receipt's); the
 # suspension stage builds the springs and the bars from it.
 SETUP = {
-    "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
-              "bar_mm": 10.0, "hole_mm": 60.0,
+    "front": {"spring": "Hyperco 18FS350", "collar_mm": 36.0,
+              "bar_mm": 9.5, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
     # (the rear arm's link in its 48 mm hole: in the middle one no bar
     # held the roll's damping ratio, the balance at the limit and the
     # front's share of the transfer at once on these springs)
     "rear": {"spring": "Hyperco 18FS300", "collar_mm": 41.0,
-             "bar_mm": 10.0, "hole_mm": 48.0,
+             "bar_mm": 9.5, "hole_mm": 48.0,
              "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.0},
 }
 

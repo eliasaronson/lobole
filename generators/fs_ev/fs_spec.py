@@ -166,14 +166,16 @@ HIP_TO_PEDAL_MARGIN_MM = 10.0
 # view of the AIP (T 3.19.4) and no physical test is asked. The lower
 # front rails rise to it from the front hoop's feet (fs_frame), the usual
 # FS layout; the standard IA, centred on the AIP, rises with it: its
-# required volume's top at 332.5 (T 3.17.2: <= 350).
-BULKHEAD_LOW_Z = 125.0
+# required volume's top at 333.5 (T 3.17.2: <= 350). (125 until round 26:
+# the wing went up 0.7 mm for its clearance under braking, fs_aero.
+# GROUND_MIN, and the AIP with it.)
+BULKHEAD_LOW_Z = 126.0
 # The pedal box rides on the footwell's floor, which rises with the lower
 # front rails: the tray, wide on the rails from 75 mm behind the bulkhead's
 # centreline (fs_controls.TRAY_HALF), sits that much higher, and the pedals
 # with it; the ball of the foot rises with them (the driver's heel is on
 # the same raised floor). fs_controls checks the tray clears the rails.
-PEDAL_FLOOR_RISE_MM = 60.0
+PEDAL_FLOOR_RISE_MM = 61.0
 PEDAL_FACE_Z = 220.0 + PEDAL_FLOOR_RISE_MM
 # ...and rearward by what the raised foot takes out of T 4.3.4's reach in
 # plan (5 mm), so Percy's hip (fs_templates.percy: on the seat, 100 over its
