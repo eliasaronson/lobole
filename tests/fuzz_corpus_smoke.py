@@ -43,7 +43,7 @@ CASES = os.path.join(HERE, "fuzz", "cases")
 # its answer differs before the step the case was found at, so the design's
 # next pick finds nothing. Each must still end so, as fuzz_seeds_smoke's
 # KERNEL has it.
-KERNEL = {"7.6.": {"crash-153.jsonl": "generator"}}
+KERNEL = {}
 
 JOBS = 4  # cases at once, each in an instance of its own; PROCESSORS in ctest
 
