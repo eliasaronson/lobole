@@ -35,7 +35,8 @@ worktree's own), and the claim is skipped like any other.
 
 An instance belongs to whoever started it: tools/headless-preview.sh
 --start records the starter's worktree (or directory) in the instance's
-environment as LOBOLE_INSTANCE_OWNER, read back from /proc. A
+environment as LOBOLE_INSTANCE_OWNER, read back from /proc (or, on macOS,
+from the registry entry). A
 worktree's own port held by an instance another tree started is refused
 here rather than answered, so an agent is not told to drive or stop it.
 `--claimed-by PORT` prints the worktree a port is claimed for (nothing when
@@ -160,9 +161,30 @@ def claim_for(claims, path):
     return None
 
 
-def instance_owner(pid):
-    """The directory whose agent started instance `pid`
-    (LOBOLE_INSTANCE_OWNER in its environment), or None."""
+def registered_owner(pid, port):
+    """The `owner` instance `pid` announced for `port`, or None: the app
+    writes it from the same variable. Looked for where this process's
+    registry is, and in the default one."""
+    dirs = [os.environ.get("XDG_STATE_HOME"),
+            os.path.expanduser("~/.local/state")]
+    for state in filter(None, dirs):
+        try:
+            with open(os.path.join(state, "lobole", "instances",
+                                   f"{port}.json")) as f:
+                entry = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(entry, dict) and entry.get("pid") == pid:
+            return entry.get("owner") or None
+    return None
+
+
+def instance_owner(pid, port):
+    """The directory whose agent started instance `pid` on `port`
+    (LOBOLE_INSTANCE_OWNER in its environment, or its registry entry where
+    there is no /proc to read that from: macOS), or None."""
+    if not os.path.exists("/proc/self/environ"):
+        return registered_owner(pid, port)
     try:
         with open(f"/proc/{pid}/environ", "rb") as f:
             env = f.read().split(b"\0")
@@ -220,7 +242,7 @@ def main():
     if mine is not None:
         # Held by an instance another tree started: not this tree's to use.
         pid = instance_claims().get(mine)
-        owner = instance_owner(pid) if pid else None
+        owner = instance_owner(pid, mine) if pid else None
         here = args.claim if args.claim is not None else os.getcwd()
         if owner and not inside(here, owner):
             print(f"port {mine} is this worktree's, but pid {pid} started "

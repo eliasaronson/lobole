@@ -51,6 +51,18 @@ cpu_claim() { # jobs [mem_mb] [what...] -- claimed for this shell ($$)
     2>/dev/null || true
 }
 
+# Whether pid $1 is a zombie: from /proc, or `ps` where there is none (macOS).
+_is_zombie() {
+  local state
+  if [ -r "/proc/$1/stat" ]; then
+    state="$(sed 's/.*) //; s/ .*//' "/proc/$1/stat" 2>/dev/null)"
+  elif [ ! -r /proc/self/stat ]; then
+    state="$(ps -o state= -p "$1" 2>/dev/null)"
+  fi
+  case "${state:-}" in Z*) return 0 ;; esac
+  return 1
+}
+
 # Every other live claim, one line each: "pid jobs mem_mb what...".
 _live_claims() {
   local f pid line
@@ -61,9 +73,7 @@ _live_claims() {
     case "$pid" in *[!0-9]*) continue ;; esac
     # Gone, or a zombie its parent has not reaped yet (kill -0 still
     # answers for one, and it holds nothing): a claim of the past.
-    if ! kill -0 "$pid" 2>/dev/null ||
-      { [ -r "/proc/$pid/stat" ] &&
-        [ "$(sed 's/.*) //; s/ .*//' "/proc/$pid/stat" 2>/dev/null)" = Z ]; }; then
+    if ! kill -0 "$pid" 2>/dev/null || _is_zombie "$pid"; then
       rm -f "$f"
       continue
     fi
