@@ -44,6 +44,10 @@ public:
     if (m_doc.IsNull())
       return;
     try {
+      // The nodes that tie a tolerance or a datum to its faces hold each other
+      // by handle, and closing the document does not part them: each export
+      // that wrote a tolerance kept its nodes. Forgetting them does.
+      m_doc->Main().ForgetAllAttributes(Standard_True);
       XCAFApp_Application::GetApplication()->Close(m_doc);
     } catch (const Standard_Failure&) {
       // A destructor is no place to fail, and a document we cannot close is
