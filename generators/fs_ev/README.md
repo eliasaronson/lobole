@@ -927,20 +927,20 @@ total the app shows for `Car` is the receipt's.
   the frame's EV 5.5.8 case carries, and with the driver the CoG's z <=
   270 mm and its x in 51-55 % of the wheelbase (45-49 % on the front
   axle). `car_mass` reports their states; the car and the frame miss
-  (the car by 61.6 kg, the frame by 18.9: [Mass round](#mass-round)
-  says why), the others pass.
+  (the car by 65.8 kg, the frame by 23.9: [Mass round](#mass-round)
+  says why) and, since round 26, the CoG's height by 0.4 mm ([the main
+  hoop's top](#the-tsal-and-ev-4108s-reading)); the others pass.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 265.9 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 266.6 kg | <= 205 | miss |
-| mass with driver | 341.6 kg | | |
-| CoG with driver (x from the front axle, z up) | 835.0, 1.7, 264.9 mm | z <= 270 | pass |
-| CoG without driver | 918.4, 2.1, 237.0 mm | | |
+| mass without driver (0.7 kg of it for what is not modelled) | 270.8 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| mass with driver | 345.8 kg | | |
+| CoG with driver (x from the front axle, z up) | 836.7, 1.8, 270.4 mm | z <= 270 | miss, by 0.4 |
+| CoG without driver | 919.3, 2.3, 244.5 mm | | |
 | front / rear, with driver | 45.7 / 54.3 % | 45-49 % front | pass |
 | tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.2 deg (the rigid car 65.5) | 60 deg | pass |
 | lowest non-tire point, static with driver | 35.5 mm (the catch cans' vent hoses; the undertray 36.0, the front wing 42.8) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 158 / 134 / 40 kg m^2 | | |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 163 / 140 / 42 kg m^2 | | |
 
 The frame round against the raised bulkhead round: +0.20 kg (the
 frame's tubes -0.14 as sized again on the corrected design cases, the
@@ -1698,8 +1698,12 @@ builds and checks them (`controls.json`), the car builds the same.
   (`fs_controls.TRAY_RISE`, in `PEDAL_DZ`: under the tray's front the
   rails rise to 1.3 mm over a 6 mm plate's underside at the old height;
   the tray alone raised put the cylinders' flange nuts in the BOTS
-  hinge's lock nuts under the shelf): in the HAZ 72.6 MPa, **FoS
-  1.51**; outside 104.0 (2.65); the bracket's probes 13-48 MPa; the
+  hinge's lock nuts under the shelf): in the HAZ 71.9 MPa, **FoS
+  1.53**; outside 111.6 (2.47); the bracket's probes 13-49 MPa. The front
+  pocket starts 60 mm behind the tray's front edge, past the pads' HAZ
+  (`fs_controls.FRONT_BAND`): at 40 its corner stood 8 mm behind the right
+  pad's weld, and round 26's mesh read 79 MPa there (FoS 1.39) that round
+  25's had not shown; the
   cylinders' force 8.14 kN (was 8.24: the pivot higher). The summary
   prints the computed force, no longer a written 8.4 kN.
   Each front bolt stands 16 mm outboard of its brace's foot
@@ -2343,7 +2347,7 @@ the accumulator put them.
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: lines of sight ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | a printed PETG core in two halves, a 34 mm polycarbonate ring lens, LED strip | one ring lamp round the frame's post under the middle of the main hoop's top, its lens 41-51 mm under the top's axis | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: the app's lines per direction ([the TSAL](#the-tsal-and-ev-4108s-reading)) |
+| TSAL | a printed PETG core in two halves, a 33 mm polycarbonate ring lens, LED strip | one ring lamp round the frame's post under the middle of the main hoop's top, its lens 42.5-52.5 mm under the top's axis | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: the app's lines per direction ([the TSAL](#the-tsal-and-ev-4108s-reading)) |
 | brake light | HELLA 2DA 980 887-411 (24 V), 283 x 25 x 11 | rear top member's centre, z 254-284 | T 6.3.3: zone requirement (centred on the centre line, its ends within 150 mm of it: "approximately on the centreline" places the lamp and does not bound its length); T 6.3.2: lines of sight |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -3135,10 +3139,10 @@ directions) and what hid each.
 and no lower than 75 mm under it, it and its mounting inside the RPE, clear
 of the helmet): a ring, round the frame's post under the middle of the main
 hoop's top (`fs_frame`, "MH top post": 1 in 4130 bar drilled 9.5, 70 mm
-long). A 34 mm polycarbonate ring lens 10 mm tall between the flanges of a
+long). A 33 mm polycarbonate ring lens 10 mm tall between the flanges of a
 PETG core, the LED strip on the core inside it, in two halves bonded round
 the post and held by two spiral retaining rings and an M3 set screw
-(`fs_systems.TSAL_*`); the lens's top 41 mm under the hoop's axis, the
+(`fs_systems.TSAL_*`); the lens's top 42.5 mm under the hoop's axis, the
 core's foot 71 mm under its highest point. Its lead leaves the foot aft,
 over the stays, and the loom comes to it from behind the right leg.
 
@@ -3165,14 +3169,14 @@ back). The sizing does not choose the post: no stock tube, turned from bar. With
 190-220 MPa even in 30 x 4 (`fs_frame_fem`'s model, then the app). The
 frame: 51.0 kg with its tabs (49.2 before): the stays, the post, the
 crosspieces, the wider top. It is high up: the car's CoG with the driver
-rose 3.2 mm, 0.6 over its 270 mm target, and braking from top speed took
+rose 3.0 mm, 0.4 over its 270 mm target, and braking from top speed took
 the front wing 0.44 mm nearer the road, so the bulkhead's bottom member
 (with the AIP) went up 1 mm and the wing 0.7 (`fs_spec.BULKHEAD_LOW_Z`,
 `fs_aero.GROUND_MIN`).
 
 What stood round the old lamp moved with it. The AS camera's bracket hung
 from the top bar across the ring's lens and hid 184 directions of the
-first build: it stands on the left crosspiece now, its top 5 mm under the
+first build: it stands on the left crosspiece now, its top 3 mm under the
 lens. The side ASSIs hang from the stays: the hoop's braces are the RPE's
 own edge now, and a lamp outboard of them is outside it (T 3.8.7). The
 side shutdown buttons' tabs are on the hoop's legs' inboard side: the V
@@ -3181,10 +3185,10 @@ leans 29 deg, and a square tab met it on a corner.
 **EV 4.10.8 passes**: the app's `line_of_sight` row of `Car with driver`
 (the reading above, its eyes and its excused hoop unchanged) sees the
 whole lit face from every direction. Found first with the reading's lines
-against the frame's tubes as capsules (`stage_systems.TSAL_*` constants),
-which put the old lamp at 70 directions where the app read 74: 0 hidden
-for a lens up to 35 mm across, its top 36-49 mm under the axis; 4 at 36
-mm across (the legs' corners).
+against the frame's tubes as capsules, which put the old lamp at 70
+directions where the app read 74. The margin is small: a lens 34 mm across
+and 1.5 mm higher is hidden by the hoop in the four directions exactly 10
+deg off its plane, the first the rule does not excuse.
 
 ### Route clearance
 
@@ -5743,7 +5747,7 @@ turns from open (high speed, 0-4.3).
 | | front | rear |
 |---|---|---|
 | spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | Hyperco 18FS300 (52.5 N/mm, 300 lbf/in) |
-| preload collar, from the frame eye | 35.5 mm (1.7 mm of thread to spare) | 41.0 mm (6.8) |
+| preload collar, from the frame eye | 36.0 mm (1.8 mm of thread to spare) | 41.0 mm (7.1) |
 | spring installed / at full bump / solid | 100.3 / 74.2 / 48.5 mm | 95.2 / 69.1 / 46.2 |
 | bar (solid 4130), its arm's hole | 9.5 mm, 60 mm hole | 9.5 mm, 48 mm hole |
 | low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
@@ -5761,29 +5765,29 @@ the transfer at once on these springs (each pair in the catalogue failed
 one more row). The softer rear pitches the car more under braking, so
 the front wing went up 1.2 mm for its clearance (below).
 
-**Achieved** (`dynamics.json`, the car at 341.9 kg with the driver, CoG
-z 265, 45.8 % front; the motion ratios, roll centres and bar twists the
+**Achieved** (`dynamics.json`, the car at 345.8 kg with the driver, CoG
+z 270.4, 45.7 % front; the motion ratios, roll centres and bar twists the
 app's):
 
 | target | achieved | target | |
 |---|---|---|---|
-| ride frequency | 3.64 Hz front, 3.09 rear | 3.5 / 3.25 +- 0.2 | pass |
-| front jounce, 1.5 g braking at top speed with its downforce | 14.1 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.1 mm (static 44.1, the wing 0.1 mm higher for AMK's kit's 0.4 kg in round 24: higher, it comes inside T 3.19.4's 10 mm under the AIP; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
-| roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
-| load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
-| its span over the arms' holes (round 23: five a bar) | 44.9 - 57.0 % | reaches 46 and 54 | pass |
-| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.84 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
+| ride frequency | 3.61 Hz front, 3.06 rear | 3.5 / 3.25 +- 0.2 | pass |
+| front jounce, 1.5 g braking at top speed with its downforce | 14.4 mm | <= 25 | pass |
+| front wing's clearance in that case | 10.3 mm (static 44.8; the CFD's ClA 1.61 at 51.3 % front, round 20, the wing 0.7 mm lower) | >= 10 | pass |
+| roll gradient at the suspension | 0.51 deg/g | 0.50 +- 0.05 | pass |
+| load transfer distribution, front | 49.9 % | 50.1 +- 1.5 | pass |
+| its span over the arms' holes (round 23: five a bar) | 45.5 - 56.4 % | reaches 46 and 54 | pass |
+| low-speed damping, rebound / compression | 0.88 / 0.57 front, 0.84 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
 | high-speed damping, past the knee | 0.31-0.40 | 0.35 +- 0.05 | pass |
 | wheel hop's damping (15 Hz) | 0.29 / 0.34 | >= 0.25 | pass |
-| roll damping at the low-speed setting | 0.89 | 0.6-0.9 | pass |
-| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.009 / +0.015 / +0.023 deg/g | 0 to +1 | pass |
-| the limit: front first by | 2.1 / 2.4 / 2.88 % at 10 / 20 / 30 m/s (2.96 at 30 on round 19's CFD) | 0-3 % | pass |
-| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 25.7 / 22.9 mm; 1.7 / 6.8 mm; 169 / 141 MPa | | pass |
+| roll damping at the low-speed setting | 0.899 | 0.6-0.9 | pass, at its band's end |
+| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.008 / +0.013 / +0.020 deg/g | 0 to +1 | pass |
+| the limit: front first by | 2.1 / 2.3 / 2.8 % at 10 / 20 / 30 m/s | 0-3 % | pass |
+| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 25.5 / 22.6 mm; 1.8 / 7.1 mm; 153 / 134 MPa | | pass |
 
-Roll stiffness at the suspension 781 N m/deg front (springs 585, bar
-196) and 634 rear (469, 166). The limit's 2.96 % at 30 m/s is 0.04 under
-its band's end: a kilogram on the rear could tip it.
+Roll stiffness at the suspension 716 N m/deg front (springs 585, bar
+131) and 604 rear (469, 135). The bars went from 10 to 9.5 mm in round 26:
+on the car 1.7 kg heavier and 3 mm higher the solve wants them there.
 
 **The hairpin** (round 24, `stage_car_dynamics.turning_circle`, the
 design row `dyn turning_circle_mm`). D 6.1.3's hairpins are 9 m outside

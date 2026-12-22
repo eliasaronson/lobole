@@ -960,8 +960,11 @@ def return_springs(pd):
 POCKET_MARGIN = 10.0   # a pocket's edge from anything standing on the tray
 POCKET_R = 6.0         # its corners (a 12 mm cutter)
 HEEL_BAND = 25.0       # the tray's rear edge left whole: the heels
-FRONT_BAND = 40.0      # and its front: the brake lines' clip, the braces'
-#                        feet and the front bolts
+FRONT_BAND = 60.0      # and its front: the brake lines' clip, the braces'
+#                        feet and the front bolts, and past the HAZ of the
+#                        pads' welds (32 + 25): at 40 the pocket's corner
+#                        stood 8 mm behind the right pad and read 79 MPa
+#                        on the welded 110, at 52 74
 
 
 def tray_pockets(tray, flange, piv):

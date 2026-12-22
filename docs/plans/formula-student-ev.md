@@ -17,7 +17,7 @@ reviews asked for that is not built yet.
   Where they leave the frame the motor leads are the car's cable routes,
   checked over the motion (README "The harness"); the front one does not
   pass at the round-24 lock (item 9).
-- **The car is 265.9 kg (266.6 with the allowance) against the spec's 205**, which this layout cannot
+- **The car is 270.8 kg against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
