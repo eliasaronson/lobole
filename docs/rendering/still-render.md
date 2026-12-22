@@ -263,8 +263,8 @@ lamp and dark wall together, and narrow enough that a direction drawn from the
 whole map seldom falls in it, so neither way of finding the light finds it
 often: a shaded steel watch case was still grainy at 512 samples. It was noise
 and not a pattern: it halved with every four times the samples, at any
-anisotropy, and `bounces: 0` had none because it reads a map blurred
-beforehand. Two things take it down, and both are needed:
+anisotropy (brushing at 0.5 makes it about 1.7 times as strong), and
+`bounces: 0` had none because it reads a map blurred beforehand. Two things take it down, and both are needed:
 
 - the first surface weighs **eight directions** (`kEnvDraws`) and traces one,
   which costs reads and no rays;
@@ -282,6 +282,10 @@ against the mean of the 5x5 round it):
 | 64 | 22 | 7.9 |
 | 512 (default) | 7.0 | 2.0 |
 | 4096 | 1.7 | - |
+
+The trace costs more for it, at 1280x720 and 512 samples on an RTX 4060 Laptop:
+0.98 s for 0.73 on that view of the watch, 1.45 for 1.15 on the chess set, 2.08
+for 1.85 on the Formula Student car, whose noise is mostly elsewhere.
 
 The lobe itself is sampled as closely as it can be (its visible normals, the
 brushed one's too), so there is nothing to gain there.
@@ -304,12 +308,12 @@ medians of 7 stills in ms:
 
 | `bounces` | the car, three-quarter: trace / still | its front wheel: trace / still |
 |---|---|---|
-| 0 | 112 / 395 | 178 / 474 |
-| 1 | 215 / 494 | 372 / 673 |
-| 3 (default) | 229 / 511 | 405 / 690 |
-| 16 | 236 / 504 | 423 / 740 |
+| 0 | 111 / 307 | 179 / 397 |
+| 1 | 240 / 435 | 431 / 645 |
+| 3 (default) | 257 / 452 | 474 / 696 |
+| 16 | 265 / 464 | 496 / 716 |
 
-The default costs about twice the trace of `bounces: 0`, and the trace grows
+The default costs over twice the trace of `bounces: 0`, and the trace grows
 with the samples while the rest of a still does not: at the default 512
 samples it is most of the time. More than 3 bounces hardly costs more, since
 few paths live that long, and hardly shows, except inside white enclosures.
