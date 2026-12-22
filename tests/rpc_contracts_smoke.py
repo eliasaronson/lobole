@@ -361,6 +361,9 @@ def check_job_guard(raw):
     """A CAM job's revision (list_cam_setups, list_job_parts) guards its
     writes; a call naming `job` from another tab is checked against that
     job."""
+    if not raw.call('ping').get('features', {}).get('cam', True):
+        print('job revision guard: skipped, a build without CAM has no jobs')
+        return
     raw.call('set_active_part', part='guarded block')
     job = raw.call('machine_part', part='guarded block', name='guarded job')
     rev = raw.call('list_cam_setups')['revision']
