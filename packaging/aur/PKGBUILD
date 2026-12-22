@@ -28,7 +28,13 @@ build() {
   cmake -S "$pkgname-$pkgver" -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DLOBOLE_BUILD_TESTS=OFF
-  cmake --build build --target designer
+  # The largest files take 4 to 5 GB each to compile, and ninja starts more
+  # than one a core: 16 GB ran out. One compiler per 4.5 GB free.
+  local jobs=$(($(awk '/^MemAvailable/ {print $2}' /proc/meminfo) / 4500000))
+  local cores=$(nproc)
+  ((jobs > cores)) && jobs=$cores
+  ((jobs < 1)) && jobs=1
+  cmake --build build -j"$jobs" --target designer
 }
 
 package() {
