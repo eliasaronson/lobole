@@ -100,6 +100,34 @@ strip cannot give to a sphere of R262.
   not cut (the comment in `ShellFeature::Execute`), so it would first have
   to be judged over the whole action matrix.
 
+### A Shell opened at one wall of a pocket is refused
+
+- **Symptom:** a Shell opening one side wall of a pocket, the pocket's floor
+  and other walls kept, is refused "shell missed a wall it should keep:
+  OpenCASCADE's cavity does not stay inside the body". On
+  `tests/golden/v164-face-appearance.json` (a 20 × 20 × 10 block, a
+  10 × 10 × 3 pocket in its top), Shell 0.5 mm open at `5/g1080490096;M5`
+  is, at every wall down to 0.0128 mm; open at the pocket's floor
+  (`5/cap0`) it builds, 752.963 mm³. The same of a wall of a through slot
+  or hole (golden `v52-extrude-through-all`, `v236-fold`,
+  `reference/43-teardrop-hole`), of one flat of a hex socket (golden
+  `v69-fastener`, `v281-fastener-class`), of a face inside an earlier
+  Shell (`fuzz/9` at `100/cap0;G110;M130`), and of a blind hole's floor
+  where the offset makes only a crumb round a rim (`fuzz/9` at
+  `160/cap0;M160`, `fuzz/39` at `110/p2/bottom;M110`, the Torx recess of
+  golden `v70-fastener-kinds`). Repeat with `tools/action_matrix.py run
+  --design 'golden/v164*' --actions face.shell`.
+- **Cause:** the offset builder's cavity. It answers with the whole box's,
+  3249 mm³ with six faces, as if the pocket were not there, and reports
+  success; for the hole's floor, with two rings on each other round the
+  rim (1.4 mm³ each on `fuzz/39`). Why it drops the pocket's offset faces
+  was not traced.
+- **Where:** `BRepOffset_MakeOffset` under `ShellOnce`; the refusal is
+  `OpenTouchingCavities` (`src/core/features/ShellFeature.cpp`).
+- **Likely fix:** upstream, or the cavity built here where the builder's is
+  wrong: the body's inside offset with every face kept, less the opened
+  face's own thickness of wall.
+
 ### Deleting half a corner relief's round is refused between two radii
 
 - **Symptom:** on `tests/golden/v113-closed-corner.json` (1.5 mm sheet, a

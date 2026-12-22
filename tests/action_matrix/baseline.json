@@ -684,7 +684,7 @@
    "face:110/p2/bore.1": "curved.frame -face.delete -face.delete_feature -face.offset_in -face.offset_out",
    "face:110/p2/bore;M110[110/p1/bore]": "curved.frame -face.delete -face.delete_feature face.offset_in face.offset_out",
    "face:110/p2/bore;M110[110/p2/bore.1]": "curved.frame -face.delete -face.delete_feature -face.offset_in -face.offset_out",
-   "face:110/p2/bottom;M110": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
+   "face:110/p2/bottom;M110": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:110/p3/bore;M110[*]": "curved.frame*2 -face.delete*2 -face.delete_feature*2 -face.offset_in*2 -face.offset_out*2",
    "face:110/p3/bottom;M110": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch"
   },
@@ -798,7 +798,7 @@
    "face:120/cap1;M140;M160": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
    "face:120/g1;M140": "curved.frame curved.thread -face.delete -face.delete_feature face.offset_in face.offset_out",
    "face:140/g2300642214;M140;M160": "-face.delete -face.delete_feature",
-   "face:160/cap0;M160": "face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
+   "face:160/cap0;M160": "face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:160/cap1": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace -face.shell face.sketch",
    "face:160/g1478265874;M160": "curved.frame curved.thread -face.delete -face.delete_feature face.offset_in face.offset_out"
   },
@@ -2556,11 +2556,11 @@
    "face:2/g172956191": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g1827747998": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g4140147931": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
-   "face:5/cap0": "!face.delete !face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.move face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:5/g1080490096;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:5/g1576320574;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:5/g2765031257;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:5/g3032942224;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch"
+   "face:5/cap0": "!face.delete !face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.move face.offset_in face.offset_out -face.replace !face.shell face.sketch",
+   "face:5/g1080490096;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:5/g1576320574;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:5/g2765031257;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:5/g3032942224;M5": "!face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch"
   },
   "golden/v165-section-area-requirement": {
    "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
@@ -2792,8 +2792,8 @@
    "face:2/g3": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g4;M4": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:4/p1/bore;M4": "curved.frame curved.thread face.delete face.delete_feature face.move -face.offset_in -face.offset_out",
-   "face:4/p1/roof.1;M4": "-face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
-   "face:4/p1/roof;M4": "face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
+   "face:4/p1/roof.1;M4": "-face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
+   "face:4/p1/roof;M4": "face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:6/cap1": "-face.delete face.delete_feature face.extrude_add face.extrude_cut face.frame face.hole face.move face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:6/g1": "-face.delete"
   },
@@ -3146,19 +3146,19 @@
    "face:2/cap1": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:2/cap1;F4.1": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:2/g1": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
-   "face:2/g10": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:2/g11": "face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:2/g12": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
+   "face:2/g10": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:2/g11": "face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:2/g12": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
    "face:2/g2": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g3": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g4": "-face.delete -face.delete_feature -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
-   "face:2/g5": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:2/g6": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
+   "face:2/g5": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:2/g6": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:2/g6;F4.1": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:2/g7": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
-   "face:2/g8": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
+   "face:2/g8": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
    "face:2/g8;F4.1": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
-   "face:2/g9": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
+   "face:2/g9": "-face.delete -face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
    "face:4/bend1/face*": "curved.frame*2 face.delete*2 -face.delete*2 -face.draft*2 face.extrude_add*2 face.extrude_cut*2 face.frame*2 face.hole*2 -face.offset_in*4 -face.offset_out*4 -face.replace*2 -face.shell*2 face.sketch*2"
   },
   "golden/v237-print-snap-strain": {
@@ -3406,8 +3406,8 @@
    "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",
    "edge:1/*;U*": "edge.chamfer*22 edge.fillet*22 edge.frame*4",
    "edge:2/*;U*": "edge.chamfer*22 edge.fillet*22 edge.frame*4",
-   "face:1/face*": "curved.frame*2 curved.thread*1 face.delete*7 -face.delete*5 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*8 -face.shell*2 face.sketch*10",
-   "face:2/face*": "curved.frame*2 curved.thread*2 face.delete*7 -face.delete*5 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*8 -face.shell*2 face.sketch*10"
+   "face:1/face*": "curved.frame*2 curved.thread*1 -face.delete*5 face.delete*7 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*2 -face.shell*8 face.sketch*10",
+   "face:2/face*": "curved.frame*2 curved.thread*2 -face.delete*5 face.delete*7 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*2 -face.shell*8 face.sketch*10"
   },
   "golden/v282-fasteners-requirement": {
    "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",
@@ -3679,10 +3679,10 @@
    "face:1/face*": "-face.delete*4 -face.delete_feature*4 face.draft*4 face.extrude_add*4 face.extrude_cut*4 face.frame*4 face.hole*4 face.offset_in*4 face.offset_out*4 face.replace*4 face.shell*4 face.sketch*4",
    "face:1/face4;M*": "-face.delete*1 -face.delete_feature*1 face.draft*1 face.extrude_add*1 face.extrude_cut*1 face.frame*1 face.hole*1 face.offset_in*1 face.offset_out*1 face.replace*1 face.shell*1 face.sketch*1",
    "face:1/face5;M*": "-face.delete*1 -face.delete_feature*1 face.draft*1 face.extrude_add*1 face.extrude_cut*1 face.frame*1 face.hole*1 face.offset_in*1 face.offset_out*1 face.replace*1 face.shell*1 face.sketch*1",
-   "face:3/g1;M3": "face.delete face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.move face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:3/g2;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:3/g3;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch",
-   "face:3/g4;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace face.shell face.sketch"
+   "face:3/g1;M3": "face.delete face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.move face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:3/g2;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:3/g3;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch",
+   "face:3/g4;M3": "face.delete face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out -face.replace -face.shell face.sketch"
   },
   "golden/v54-appearance": {
    "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
@@ -3748,7 +3748,7 @@
   "golden/v69-fastener": {
    "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
    "edge:1/*;U*": "edge.chamfer*22 edge.fillet*22 edge.frame*4",
-   "face:1/face*": "curved.frame*2 curved.thread*2 face.delete*7 -face.delete*5 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*8 -face.shell*2 face.sketch*10"
+   "face:1/face*": "curved.frame*2 curved.thread*2 -face.delete*5 face.delete*7 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*2 -face.shell*8 face.sketch*10"
   },
   "golden/v70-fastener-kinds": {
    "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
@@ -3762,7 +3762,7 @@
    "face:1/face*": "curved.frame*1 curved.thread*1 face.delete*7 -face.delete*3 face.delete_feature*1 -face.delete_feature*8 face.draft*5 face.extrude_add*9 face.extrude_cut*9 face.frame*9 face.hole*9 face.move*1 face.offset_in*10 face.offset_out*10 face.replace*8 -face.replace*1 face.shell*8 -face.shell*1 face.sketch*9",
    "face:2/face*": "curved.frame*1 curved.thread*1 face.delete*7 -face.delete*2 face.delete_feature*1 -face.delete_feature*8 face.draft*4 face.extrude_add*7 !face.extrude_add*1 face.extrude_cut*8 face.frame*8 face.hole*8 face.move*1 face.offset_in*9 face.offset_out*9 face.replace*8 face.shell*8 face.sketch*8",
    "face:3/face*": "curved.frame*2 curved.thread*1 face.delete*2 -face.delete*2 face.delete_feature*1 -face.delete_feature*3 face.draft*2 face.extrude_add*2 face.extrude_cut*2 face.frame*2 face.hole*2 face.move*1 face.offset_in*4 face.offset_out*4 face.replace*2 face.shell*2 face.sketch*2",
-   "face:4/face*": "curved.frame*19 curved.thread*8 face.delete*2 -face.delete*33 face.delete_feature*2 -face.delete_feature*3 face.draft*2 -face.draft*8 face.extrude_add*16 face.extrude_cut*16 face.frame*16 face.hole*16 face.move*2 face.offset_in*12 -face.offset_in*23 face.offset_out*6 -face.offset_out*29 face.replace*2 -face.replace*14 face.shell*8 -face.shell*8 face.sketch*16"
+   "face:4/face*": "curved.frame*19 curved.thread*8 face.delete*2 -face.delete*33 face.delete_feature*2 -face.delete_feature*3 face.draft*2 -face.draft*8 face.extrude_add*16 face.extrude_cut*16 face.frame*16 face.hole*16 face.move*2 face.offset_in*12 -face.offset_in*23 -face.offset_out*29 face.offset_out*6 -face.replace*14 face.replace*2 face.shell*1 -face.shell*15 face.sketch*16"
   },
   "golden/v71-hole-fit": {
    "body:1": "body.pattern_circular body.pattern_linear body.split",
@@ -4432,8 +4432,8 @@
    "face:2/g3": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g4;M4": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:4/p1/bore;M4": "curved.frame curved.thread face.delete face.delete_feature face.move -face.offset_in -face.offset_out",
-   "face:4/p1/roof.1;M4": "-face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch",
-   "face:4/p1/roof;M4": "face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace face.shell face.sketch"
+   "face:4/p1/roof.1;M4": "-face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch",
+   "face:4/p1/roof;M4": "face.delete face.extrude_add face.extrude_cut face.frame face.hole -face.offset_in -face.offset_out -face.replace -face.shell face.sketch"
   },
   "reference/44-delete-face-hole": {
    "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",

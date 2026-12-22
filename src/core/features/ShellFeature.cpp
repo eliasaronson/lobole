@@ -3,6 +3,7 @@
 
 #include "core/features/ShellFeature.h"
 
+#include "cad/Integrate.h"
 #include "cad/OccPatches.h"
 #include "cad/OccSignals.h"
 #include "core/BlendFit.h"
@@ -20,10 +21,12 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepClass3d.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
+#include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Type.hxx>
 #include <TopExp_Explorer.hxx>
@@ -84,6 +87,12 @@ std::string OpenTouchingCavities(TopoDS_Shape& shape, double touch,
   std::vector<TopoDS_Shape> solids;
   for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next())
     solids.push_back(ex.Current());
+  double openedArea = 0.0;
+  for (const TopoDS_Shape& face : opened) {
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    openedArea += props.Mass();
+  }
   bool changed = false;
   for (TopoDS_Shape& solidShape : solids) {
     const TopoDS_Solid solid = TopoDS::Solid(solidShape);
@@ -103,7 +112,8 @@ std::string OpenTouchingCavities(TopoDS_Shape& shape, double touch,
     BRep_Builder builder;
     TopoDS_Compound all;
     builder.MakeCompound(all);
-    args.Append(SolidOf(outer));
+    const TopoDS_Solid outerSolid = SolidOf(outer);
+    args.Append(outerSolid);
     builder.Add(all, args.First());
     for (const TopoDS_Shell& cavity : inner) {
       tools.Append(SolidOf(cavity));
@@ -116,6 +126,19 @@ std::string OpenTouchingCavities(TopoDS_Shape& shape, double touch,
     if (!cut.IsDone() || cut.HasErrors())
       return "shell left its cavity lying on the outside where a face was "
              "opened, and cutting it open there failed";
+    // A cavity that only lies on the outer shell is all inside it, so the
+    // cut takes what the offset said it took, to the sheet `touch` thick a
+    // gap at the opening leaves. One that takes less runs out through a face
+    // that was to keep its wall (the offset forgot a pocket: its walls and
+    // floor went with the cut, a valid solid with a hole nobody asked for).
+    const double offset = cad::VolumeOf(solid),
+                 left = cad::VolumeOf(cut.Shape());
+    if (std::abs(left - offset) >
+        touch * openedArea + 1e-6 * std::abs(cad::VolumeOf(outerSolid)))
+      return "shell missed a wall it should keep: OpenCASCADE's cavity does "
+             "not stay inside the body (with its walls the shell would hold " +
+             Mm(offset) + " mm3, and opened there it holds " + Mm(left) +
+             " mm3)";
     TopoDS_Shape opened;
     int count = 0;
     for (TopExp_Explorer ex(cut.Shape(), TopAbs_SOLID); ex.More(); ex.Next())

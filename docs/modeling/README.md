@@ -2225,6 +2225,17 @@ cut that fails, or leaves other than one solid, refuses the shell
 (`tests/test_shell.cpp`, "A shell opened at the floor of a blind hole opens
 into the cavity").
 
+A cavity also touches the outer shell where the offset forgot a face it
+should keep a wall behind, and runs out through it: opened at one wall of a
+pocket, a 20 × 20 × 10 block with a 10 × 10 × 3 pocket came back with the
+whole box's cavity, 451 mm³, crossing itself. Cut open, that is a valid
+solid of 701 mm³ whose pocket has lost its floor and its other walls. So
+the cut's volume is held to the offset's, to the offset's tolerance over the
+opened faces: one that took less from the body than the cavity holds is
+refused, "shell missed a wall it should keep" ("A shell whose cavity runs
+out through a kept face is refused";
+[known bug](../known-bugs.md#a-shell-opened-at-one-wall-of-a-pocket-is-refused)).
+
 ### What a search costs
 
 A blend's search is its fixed nine builds, measured
@@ -4169,7 +4180,8 @@ The matrix copies no GUI default: the GUI's are derived from the part
 like the shell, take only the four planar faces whose names hash lowest. A
 direct edit passes or is refused, except where it takes away a painted face
 (golden `v164-face-appearance`): the document then warns that the face
-appearance names no face any more, and a new warning is a fail.
+appearance names no face any more, and a new warning is a fail. A Shell that
+opens the painted face warns the same.
 
 **An outcome.** Each action is one `add_feature`, or one `batch` for a
 sketch and its feature, then `undo`:

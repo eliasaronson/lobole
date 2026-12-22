@@ -337,6 +337,87 @@ TEST_CASE("A shell opened at the floor of a blind hole opens into the cavity",
   CHECK_THAT(both.shape.Volume(), WithinRel(out.Volume(), 1e-6));
 }
 
+// A shell opened at one wall of a pocket, or at the floor of one of two
+// blind holes that overlap: the offset builder forgets the pocket's other
+// walls and makes the cavity the whole box's, running out through them, or
+// makes only crumbs round a floor's rim. Cut open like a cavity that lies on
+// the outside, the first is a valid solid of 701 mm3 with the pocket's floor
+// and walls gone; both are refused instead
+// (docs/modeling/README.md#a-shell-opened-where-its-cavity-ends).
+TEST_CASE("A shell whose cavity runs out through a kept face is refused",
+          "[shell]") {
+  const auto faceAt = [](const Body& body, const gp_Pnt& at) {
+    int k = 0;
+    for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+         ex.Next(), k++) {
+      GProp_GProps p;
+      BRepGProp::SurfaceProperties(ex.Current(), p);
+      if (p.CentreOfMass().Distance(at) < 1e-6)
+        return body.elementMap.names.at(k);
+    }
+    return std::string();
+  };
+  const auto bodyOf = [](const TopoDS_Shape& shape) {
+    Body b;
+    b.name = "Base";
+    b.createdBy = 1;
+    b.shape = CADShape(shape);
+    topo::NamePrimitiveElements(b.shape, "1", b.elementMap);
+    return b;
+  };
+  // Built, it holds a volume in [low, high]; refused, the body is as it was.
+  const auto check = [&](const Body& base, const gp_Pnt& at, double wall,
+                         double low, double high, bool mustBuild) {
+    const std::string face = faceAt(base, at);
+    REQUIRE(!face.empty());
+    std::vector<std::unique_ptr<Feature>> none;
+    std::vector<Body> bodies{base};
+    ShellFeature shell("Sh", 1, {ElementRef{1, face}}, wall);
+    RegenContext ctx{bodies, none, 0};
+    const bool built = shell.Execute(ctx);
+    INFO(face << ": " << shell.GetError());
+    const double v = bodies[0].shape.Volume();
+    if (built) {
+      CHECK(v > low);
+      CHECK(v < high);
+    } else {
+      CHECK(!mustBuild);
+      CHECK_THAT(v, WithinRel(base.shape.Volume(), 1e-12));
+    }
+  };
+  // 20 x 20 x 10 with a pocket 10 x 10 x 3 in its top, wall 0.5: 451 mm3 of
+  // outer wall, less the pocket's mouth, plus the walls round the pocket.
+  const Body pocketed =
+      bodyOf(BRepAlgoAPI_Cut(
+                 BRepPrimAPI_MakeBox(20.0, 20.0, 10.0).Shape(),
+                 BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 7), 10.0, 10.0, 3.0).Shape())
+                 .Shape());
+  check(pocketed, gp_Pnt(10, 10, 7), 0.5, 752.9, 753.0, true);
+  for (const gp_Pnt& side : {gp_Pnt(5, 10, 8.5), gp_Pnt(15, 10, 8.5),
+                             gp_Pnt(10, 5, 8.5), gp_Pnt(10, 15, 8.5)})
+    check(pocketed, side, 0.5, 780.0, 800.0, false);
+  // Two blind holes that overlap, opened at one's floor: the cavity is two
+  // crumbs of 1.4 mm3 round the other's rim, and the block stayed solid.
+  // Hollowed, 0.2 mm of wall leaves well under half of its 3390 mm3.
+  TopoDS_Shape block =
+      BRepPrimAPI_MakeBox(gp_Pnt(-11.25, -6.25, 0), 22.5, 12.5, 12.5).Shape();
+  for (const double z : {3.75, 1.25})
+    block = BRepAlgoAPI_Cut(
+                block,
+                BRepPrimAPI_MakeCylinder(
+                    gp_Ax2(gp_Pnt(-2.5, -1.25, z), gp_Dir(0, 1, 0)), 1.75, 7.5)
+                    .Shape())
+                .Shape();
+  const Body drilled = bodyOf(block);
+  for (TopExp_Explorer ex(block, TopAbs_FACE); ex.More(); ex.Next()) {
+    GProp_GProps p;
+    BRepGProp::SurfaceProperties(ex.Current(), p);
+    const gp_Pnt c = p.CentreOfMass();
+    if (std::abs(c.Y() + 1.25) < 1e-6)
+      check(drilled, c, 0.2, 100.0, 1600.0, false);
+  }
+}
+
 // The offset builder writes to its input: apt's OpenCASCADE 7.6 raised every
 // edge of a revolve to the builder's own 1e-3 tolerance, on a shell it then
 // refused. The input is the previous feature's cached body, so the part no
