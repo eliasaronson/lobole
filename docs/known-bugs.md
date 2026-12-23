@@ -185,15 +185,14 @@ strip cannot give to a sphere of R262.
   which checks every face the fixed Gauss rule can get wrong, moves none of
   these cases by more than 1e-8 of its volume (the pipe chamfer 40264.4913,
   the round over a hole 7582.6448, the tray 145524.7077, the bent tube's
-  rim 131361.8716). OpenCASCADE's blend surface on
-  such an edge is an approximation to its own tolerance, and where rounds
-  meet at a corner it builds a patch of its own; neither is the rolling
-  ball's envelope.
+  rim 131361.8716). OpenCASCADE's round along
+  such an edge is [not the
+  ball's](#a-round-along-a-slanted-or-curved-edge-is-not-the-balls), and
+  where rounds meet at a corner it builds a patch of its own.
 - **Where:** `src/core/features/FilletFeature.cpp`;
   `ExtrudeFeature::TaperPrism` for the tapered extrude.
-- **Likely fix:** per case: tighten the blend's approximation tolerance
-  where that closes the gap, and write down where the corner patch differs
-  by construction.
+- **Likely fix:** the round built on the ball's path; and write down where
+  the corner patch differs by construction.
 - **Cases:** `solidcraft/fillets/1213-round-end-circle-of-bent-tube`,
   `cov-fillet-exact-oblique-plane-cylinder-rim-r2`,
   `cov-fillet-exact-oblique-plane-cone-rim-r1-5`,
@@ -206,6 +205,43 @@ strip cannot give to a sphere of R262.
   (3e-8 of 7931.9, a round along a tangent chain over a groove's round),
   `solidcraft/threads/3368-faceted-prism-with-bore-and-cross-hole` (8e-5,
   a faceted prism with a bore: no blend, kept here until it is looked at).
+
+### A round along a slanted or curved edge is not the ball's
+
+- **Symptom:** a Fillet along an edge that is neither straight nor a circle
+  square to its two faces departs from the rolling ball by far more than any
+  tolerance, growing faster than r: along the ellipse where an R4 bore
+  leaves a plate at 45°, 0.015 mm at R1, 0.16 at R2.5 and 0.80 at R5. The
+  surface is tangent to both faces and the solid is valid; the contact lines
+  lie in the wrong place. [The rolling-ball
+  check](modeling/README.md#the-rolling-ball-check) calls it `off`.
+- **Cause:** `BlendFunc_ConstRad` puts a circle of radius r in the plane
+  square to the *picked edge* at each station, tangent to the two faces'
+  cuts by that plane (it projects each face's normal into it). A ball's
+  section is square to the path of its *centre*. The two are the same plane
+  only where the edge and that path run parallel.
+  `BRepFilletAPI_MakeFillet::SetParams` changes nothing: its tolerances cut
+  ten- to a thousandfold give the same departure to three digits.
+- **Where:** OpenCASCADE's `src/BlendFunc/BlendFunc_ConstRad.cxx`
+  (`ComputeValues`, `Section`).
+- **Likely fix:** a blend built on the centre's path
+  ([plan](plans/blend-solver.md)), or a patch that turns the section's plane
+  to it.
+- **Test:** "A round where two bars meet is as far off as its sections say"
+  (`tests/test_blend_check.cpp`) holds the departure against the path worked
+  out by hand.
+
+### A round of an edge shorter than itself is built in three pieces, off the ball
+
+- **Symptom:** a 0.19 mm edge between a shaft and a slanted wall, rounded
+  R1.28 (it runs on past both ends of the edge, onto the faces there), comes
+  back valid, as three spline faces up to 0.56 mm off the ball. Seen on a
+  body of the action matrix's corpus
+  (`tools/blend_scoreboard.py replay BUILD "matrix|fuzz__37-b0:2" 0.1`).
+- **Cause:** not traced past the result: the middle piece follows the edge,
+  the outer two are the builder's extensions beyond its ends.
+- **Where:** OpenCASCADE's `ChFi3d_Builder`.
+- **Likely fix:** as above: extend the ball's path, not the edge.
 
 ### A round runs on across a crease of a few degrees, and says so
 

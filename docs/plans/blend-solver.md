@@ -41,135 +41,64 @@ volume reach, a gap check and a merge beside a split
 [a blend that leaves a gap is refused](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)).
 All of it makes a failure honest. None of it builds the blend.
 
-There are two further gaps.
-
-- **We do not know which failures are the builder's.** "Does not fit" covers
-  two cases: no rolling-ball blend exists at that size, which is a correct
-  refusal, or one exists and ChFi3d did not find it. Nothing tells them
-  apart.
-- **We do not know how exact a success is.** A built round is held to
-  validity, a gap check and a volume band 2x wide. Nothing checks that its
-  surface is where a ball of radius r rolling on both faces puts it.
+Two measurements say where a solver would help. The [rolling-ball
+check](../modeling/README.md#the-rolling-ball-check) judges how exact a
+success is, and the [blend scoreboard](../modeling/README.md#the-blend-scoreboard)
+counts the failures where a blend exists. What they found is below, under
+[the gate](#the-gate-and-what-it-measured).
 
 The approach here is an outside one: lay out the blend surfaces ourselves,
 and use the kernel only to make surfaces, trim and sew faces, and check the
 result. It has been shown to beat a commercial kernel on whole parts and to
-lose to it on pairs of blends. So this plan measures before it builds. Any
+lose to it on pairs of blends. So the scoreboard came before any solver. A
 solver lands behind OpenCASCADE, as a fallback on its failures only. Its
 result is held to a rolling-ball check and is reported as its own.
 
 ## Shape of the fix
 
-### Stage 0: the scoreboard, and the cheap fixes first
+### The gate, and what it measured
 
-**The rolling-ball check** (`blend::Check`, `src/core/blend/BlendCheck.{h,cpp}`).
-It judges a built Fillet of radius r on the edges it was asked for, and
-answers `exact`, `off` (with the worst deviation and where it is) or
-`not_checked` (with why). The check is applied in three ways:
+Stage 1 starts only if both of these hold, on the scoreboard's full sweep of
+its three sources (`run --full`):
 
-- **Analytic blend faces** are checked by their parameters. Between two
-  planes the face is a cylinder of radius r on the line where the two
-  planes, offset by r, meet. At a circular rim on a plane it is a torus of
-  tube radius r. At three planes it is a sphere of radius r at their offset
-  point. The tolerance is 1e-9 relative.
-- **Any other blend face** is sampled on a 9 x 9 grid inside the face and
-  along its boundary. At each sample p with inward normal n (toward the air
-  for a convex round, toward the material for a concave one), the centre
-  c = p + r n must lie r from each support surface. The surface is the
-  support face's underlying surface, extended, by
-  `GeomAPI_ProjectPointOnSurf`. The blend's normal curvature across the
-  spine must be 1/r. The tolerance comes from the analytic cases' measured
-  floor. It starts at max(1e-6 mm, 1e-6 r) and is never set from a spline
-  case.
-- **Each contact edge** must be G1 to its support: the normals of blend and
-  support agree within 1e-4 rad at the 9 stations the volume reach already
-  uses.
+- the target pool's v1 classes (below) are at least a quarter of the pool;
+- that share is at least 150 edge sets.
 
-A corner patch has no unique rolling-ball shape unless its corner is one of
-the analytic ones. Elsewhere it is checked for G1 to every neighbour and
-for containment, meaning no sample lies inside the ball of any spine point.
-It is reported as `corner: g1_only`.
+**The second fails, by a factor of five, so stage 1 is not started.** A set
+is one set of edges on one body, at all its sizes.
 
-**The scoreboard** (`tools/blend_scoreboard.py`, driving a hidden C++ test
-`[.blend_score]` built from `tests/test_blend_fit_sweep.cpp`). The sweep
-already loads directories of BREP bodies and builds edge sets at multiples
-of their bounds. The scoreboard reads three sources:
+| source | tried | built | exact, of the built | pool, sets | v1, sets |
+| --- | --- | --- | --- | --- | --- |
+| kernel cases | 204 | 82.4 % | 85.7 % | 31 | 0 |
+| action matrix | 44503 | 73.5 % | 63.8 % | 45 | 29 |
+| NIST | 13350 | 91.4 % | 75.4 % | 3 | 0 |
+| all | 58057 | 77.7 % | 67.0 % | 79 | 29 |
 
-1. **The kernel cases' fillet bodies** before their first blend
-   (`tools/kernel_cases.py export-breps`), at the case's own radius and
-   edges. Each case's answer says a blend exists.
-2. **The action matrix corpus** (`tools/action_matrix.py export-breps`),
-   with these edge sets:
-   - every sharp edge alone, at 0.1, 0.25, 0.5 and 0.9 times its least
-     bound (`fit::BlendBounds`);
-   - each pair of edges that share a vertex, the first filleted at r and the
-     second as a second Fillet at 2r, then the other way round. These are
-     two features, as a user builds them.
-3. **The [NIST STEP corpus](../interchange/README.md#the-step-corpus-as-a-test)**,
-   exported to BREP by a new `tools/step-bakeoff.py export-breps` and read
-   from its cache. It never downloads. Each solid is swept in two ways:
-   - every sharp edge alone, as above;
-   - every sharp edge at once, at nine sizes from 0.1 % to 2 % of the
-     solid's bounding-box diagonal.
+- **29 v1 sets, 37 % of the pool.** Single edges between a cylinder and a
+  plane, convex and concave, and one hole's rim. Among them is no edge
+  between two planes: OpenCASCADE builds every one that v1 would.
+- **The first condition says little.** On the matrix and NIST a blend is
+  known to exist only where the closed form decides it, so their pool can
+  hold little but v1's own classes. The kernel cases, whose answers come from
+  elsewhere, hold none: their 31 are blends that overflow a face, meet across
+  one, end in a crowd or lie on freeform supports.
+- **The second does not hang on what is unknown.** 8258 failing sets are of
+  unknown existence. 7450 of them lie on a surface v1 refuses or run on into
+  an edge nobody picked, and 808 are left: 600 overflow a face, 230 have no
+  ball at the size on the walk's side, and most of the others end where
+  faces crowd or run on tangentially, all of which v1 refuses. 43 stop on
+  an end v1 might be taken to cover. With every one of those counted the
+  share is 72.
+- **Building each contour in turn gains nothing.** Where a whole set fails,
+  the set's separate contours built one on another were kept in no row of
+  the kernel cases or of NIST's all-edges sets: in each one looked at, a
+  contour fails alone too.
 
-For every build the scoreboard records:
-
-- the edge set and its **geometric class**: support surface types,
-  convexity, chain or corner kind, and whether a contact curve would leave
-  its face;
-- whether a rolling-ball blend **exists** at that size. This is known from
-  the case's answer, and for the classes stage 1 covers it is decided in
-  closed form: each contact curve stays inside its support face, no two
-  blends cross other than at a corner the class defines, and no spine
-  passes a circle's axis. Otherwise it is `unknown`;
-- OpenCASCADE's outcome: built, refused at collect, failed at build,
-  invalid, gap, volume or crash. These are the failure kinds `unkept` and
-  `EdgeBlendFailure` already tell apart;
-- the check's verdict on a success;
-- the CPU seconds.
-
-The summary prints these numbers per source and per class:
-
-- **success rate**;
-- **exact rate**;
-- **the target pool**: builds that failed where a blend exists, by class.
-  This is what "better" means.
-
-Its rows are committed as `tests/blend_scoreboard/accepted.json`, one
-sorted line per (source, edge set, size). They follow the accepted-results
-form of the [kernel cases](../modeling/README.md#kernel-cases): a row that
-moves fails, `bless` rewrites them and refuses an unexplained regression.
-Each row is assigned to `tune` or `held_out` by a stable hash of its key,
-one in three held out. The assignment is fixed in the file and never
-re-drawn.
-
-**The cheap fixes, scored before anything is written.**
-
-- **Build in a different order.** Convex edges first and then concave, and
-  the reverse. This is built
-  ([a mixed Fillet is tried in two passes](../modeling/README.md#a-mixed-fillet-is-tried-in-two-passes));
-  here it is only a scoreboard column.
-- **Per-contour builds** (`FilletFeature::Execute`). Where the whole set
-  fails, each contour that `EdgeBlendContours` reports is built in turn on
-  the previous one's result, in contour order. A later stage's edges are
-  found by place, as `ChamferStages` finds a chamfer's. This is only tried
-  when the contours share no vertex. Where they meet, building in sequence
-  makes a different corner from one rolling ball, and that is not what was
-  asked. A result is kept only when it passes `unkept` and the
-  rolling-ball check.
-
-Each fix ships if, on the held-out rows, it gains and regresses nothing.
-Each is a scoreboard row before and after.
-
-**Stage 0's gate.** Stage 1 starts only if both of these hold:
-
-- the target pool's v1 classes (below) are at least a quarter of the pool
-  left after the cheap fixes;
-- that share is at least 150 edge sets over the three sources.
-
-If the pool is mostly blends overflowing a face or blends meeting across
-one, v1 would gain nothing. Then the scoreboard is the deliverable and
-this plan stops there.
+What the unknown failures are says where a blend builder would earn its
+place: chains that run on past the picked edge (a gear tooth's flank and
+tip), then rounds wider than a face they roll on. A plan for those starts
+from a different v1. What follows stands for the case that the scoreboard's
+pool grows to the gate.
 
 ### Stage 1: a constant-radius rolling-ball solver, v1
 
@@ -299,8 +228,7 @@ result reports its actual shape.
   name and no constant without its derivation in a comment. A rule added
   to pass one row has to say what geometric fact it is. Review rejects the
   rest.
-- **Worktrees.** One worktree for stage 0. Stage 1 uses at most two,
-  file-disjoint: the spine and surface in one, the corners and assembly in
+- **Worktrees.** At most two, file-disjoint: the spine and surface in one, the corners and assembly in
   the other, behind an interface fixed first in `src/core/blend/Blend.h`.
   They merge serially with `tools/merge-branch.sh`
   ([the development loop](../architecture.md#the-development-loop)).
@@ -324,29 +252,29 @@ on the `held_out` rows:
 - the costs below hold.
 
 If the gain is under a quarter of the v1 pool, or any regression on a row
-OpenCASCADE builds cannot be removed, stage 1 is shelved. The scoreboard,
-the check and the cheap fixes stay, and the module is not merged. Between
+OpenCASCADE builds cannot be removed, stage 1 is shelved. The scoreboard
+and the check stay, and the module is not merged. Between
 those two results, the scoreboard's remaining pool is written up and the
 user decides.
 
 ## Files
 
-- `src/core/blend/` (new): `Blend.h` (the interface, `Covers`,
-  `RollingBall`), `BlendCheck.{h,cpp}`, `Spine.{h,cpp}`,
+- `src/core/blend/`, beside `BlendCheck.{h,cpp}`: `Blend.h` (the interface,
+  `Covers`, `RollingBall`), `Spine.{h,cpp}`,
   `Surface.{h,cpp}`, `Corner.{h,cpp}`, `Assemble.{h,cpp}`, and its
   `CMakeLists.txt` entry.
-- `src/core/features/FilletFeature.{h,cpp}`: the per-contour build, the
-  fallback, `blend_solver`.
+- `src/core/features/FilletFeature.{h,cpp}`: the fallback,
+  `blend_solver`.
 - `src/core/ElementHistory.cpp`: names for a fallback result, through the
   same `EdgeNamer` and fallback passes.
 - `src/remote/RemoteModeling.cpp` and its results header (the
   `blend_solver` and verdict fields), `rpc.py`, `rpc-surface.json`.
-- `tests/test_blend_fit_sweep.cpp` (the `[.blend_score]` sweep),
-  `tests/test_blend_check.cpp` (new), `tests/test_blend_solver.cpp` (new),
-  `tests/test_blend_threads.cpp`, `tests/test_conventions.cpp`,
-  `tests/blend_scoreboard/accepted.json` (new), `tests/CMakeLists.txt`.
-- `tools/blend_scoreboard.py` (new), `tools/step-bakeoff.py`
-  (`export-breps`), `tools/action_matrix.py` and `tools/kernel_cases.py`
+- `tests/test_blend_solver.cpp` (new), `tests/test_blend_threads.cpp`,
+  `tests/test_conventions.cpp`, `tests/CMakeLists.txt`,
+  `tests/test_blend_fit_sweep.cpp` and `tools/blend_scoreboard.py` (a row
+  says which solver built it), `tests/blend_scoreboard/accepted.json`
+  (re-blessed).
+- `tools/action_matrix.py` and `tools/kernel_cases.py`
   (each row records `blend_solver`).
 - On landing: a section of docs/modeling/README.md beside
   [the size that fits](../modeling/README.md#the-size-that-fits),
@@ -356,7 +284,8 @@ user decides.
 
 ## Verification
 
-- **Closed form first** (`test_blend_check.cpp`, `test_blend_solver.cpp`):
+- **Closed form first** (`test_blend_solver.cpp`), on the shapes
+  `test_blend_check.cpp` holds OpenCASCADE's results to:
   - a box edge, a box's three edges at a corner and all twelve
     (reference/14's Steiner volume and area);
   - a plate's hole rim, a concave step;
@@ -365,12 +294,11 @@ user decides.
 
   Each is built by the fallback with OpenCASCADE's path skipped. It must
   be `exact`, valid, and of the closed-form volume to 1e-9 relative (the
-  spline joint to its approximation tolerance). The check itself fails
-  each planted error: a cylinder of radius 1.001 r, an axis moved by 1e-4
-  mm, a contact edge kinked by 1e-3 rad.
+  spline joint to its approximation tolerance).
 - **OpenCASCADE's successes are scored, not changed.** The scoreboard's
-  exact rate for OpenCASCADE is recorded once. A success that is `off` is
-  a row under the rolling-ball known-bugs entry, not a refusal.
+  rows hold OpenCASCADE's exact rate. A success that is `off` is a row under
+  [the known bug](../known-bugs.md#a-round-along-a-slanted-or-curved-edge-is-not-the-balls),
+  not a refusal.
 - **Before and after, on held-out rows**: success rate, exact rate and
   target pool by class, for the three sources, in the merge message.
 - **No regression where OpenCASCADE builds**:

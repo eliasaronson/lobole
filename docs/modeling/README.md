@@ -2985,12 +2985,11 @@ classes known to exist.
 row; a row that moves fails, and `bless` rewrites them, refusing a worse one
 without `--because`. A default run takes a fixed sample of the edge sets, by
 a hash of each one's key (`SAMPLE`), to stay within a few minutes; `--full`
-takes them all (about an hour). One edge set
-in three, with all its sizes, is `held_out` by another hash: a rule is
-tuned on the `tune` rows and judged on those. `compare` sets two runs'
-`--out` files side by side, `replay` builds one row again and keeps its
-bodies. What a full run
-found is in [the plan for a second blend
+takes them all (about an hour). One edge set in three, with all its sizes,
+is `held_out` by another hash: a rule is tuned on the `tune` rows and judged
+on those. `compare` sets two runs' `--out` files side by side, `replay`
+builds one row again and keeps its bodies. What a full run found is in [the
+plan for a second blend
 builder](../plans/blend-solver.md#the-gate-and-what-it-measured).
 
 ## Kernel calls build on a copy of the cached body
