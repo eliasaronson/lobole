@@ -10,7 +10,7 @@ nothing, so a UI change that breaks one fails the suite the day it lands.
 tools/demo/record.sh                  # every scene -> scratch/demo/<scene>.mp4
 tools/demo/record.sh parametric cam   # just these
 tools/demo/record.sh --draft om615    # 1920x1080 at scale 1: a quick look
-tools/demo/film.sh                    # the film scenes (strandbeest) -> scratch/demo/
+tools/demo/film.sh                    # the film scenes (strandbeest, car) -> scratch/demo/
 ```
 
 `record.sh` runs them at Cinematic speed (a visible cursor that glides and
@@ -32,6 +32,7 @@ quality meant for video; `--draft` is for checking a scene's choreography.
 | `om615` | the OM615 with its injection pump, seen level from a little above its middle, turned once round, cut down the crank and run through two revolutions in section; a part right-clicked in the viewport and opened; a boss sketched on its largest flat face and extruded, then suppressed and back from the feature tree, and the rollback bar dragged above it and back |
 | `assembly` | the printed engine cut down its cylinders, its 68-step assembly sequence played in the Motion window at 1.5x from the block alone to the flywheel, each step's parts lit as they go home (the crank's half turn among them), ending put together |
 | `strandbeest` | (`film.sh`, not a window) the Strandbeest's leg pair put together piece by piece by `export_assembly_video`: each bar, plate, pin and cap lit as it goes home along the path its check took, the whole linkage lit as the crank turns 15° before the cap that goes on with it, ending put together |
+| `car` | (`film.sh`, not a window) the Formula Student car path-traced: once round from the front, its body panels, their screws and markings lifted away, the bare car turned on, and a cut swept in to its centre plane |
 
 ## Joining them
 
@@ -40,7 +41,7 @@ tools/demo/assemble.sh                       # scratch/demo/*.mp4 -> scratch/dem
 tools/demo/assemble.sh --scenes "om615 cam"  # these, in this order
 ```
 
-`assemble.sh` joins the scenes -- `om615` first, then `strandbeest`, `parametric`,
+`assemble.sh` joins the scenes -- `car` first, then `om615`, `strandbeest`, `parametric`,
 `history`, `fem`, `cam` -- played at 1.5x (`--speed`: the scenes are
 recorded at a pace a viewer can follow live, and a cut wants them quicker),
 with a 0.4 s crossfade between each, a caption
@@ -114,6 +115,15 @@ python3 generators/strandbeest/build.py --port PORT --stage 1 --no-controls \
 ```
 
 About two minutes at 4K; about 28 s of clip, under 20 s in the cut.
+
+`car` films the saved car of a [generators/fs_ev](../../generators/fs_ev/README.md)
+build, `scratch/fs_ev/car.lob` (`LOBOLE_DEMO_CAR_SOURCE` for another), and
+needs a GPU with ray tracing. `film_car.py` moves the camera and renders each
+frame as a path-traced still; the panels rise in a display pose, so the
+project is not edited by the move, and the moves are the constants at the top
+of the script (`--every 30 --width 640 --height 360` draws one frame a
+second, to look at them). Half an hour at 4K, a third of it the exact cuts
+of the closing sweep; under 13 s in the finished video.
 
 ## Writing a scene
 

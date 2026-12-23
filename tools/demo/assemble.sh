@@ -23,7 +23,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IN="$ROOT/scratch/demo"
 OUT=""
-SCENES="om615 strandbeest parametric history fem cam"
+SCENES="car om615 strandbeest parametric history fem cam"
 URL=""
 MAX_MB=9.5     # GitHub's limit for a video attached on a free plan is 10 MB
 SPEED=1.5      # the scenes play this much faster than recorded
@@ -31,6 +31,7 @@ FADE=0.4       # seconds of crossfade between two scenes
 CARD=4.0       # seconds the end card holds
 
 declare -A CAPTION=(
+  [car]="Whole machines — a Formula Student car, ray traced"
   [om615]="Assemblies — turned, cut open and run"
   [assembly]="Assembly sequences — checked, then put together"
   [strandbeest]="Filmed from the sequence — a walking linkage, piece by piece"
