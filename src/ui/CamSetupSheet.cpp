@@ -601,6 +601,8 @@ bool SetupSheetPicture(AppState& state, const cam::Setup& setup,
     state.camActiveSetup = setup.id;
   }
   constexpr uint32_t kW = 720, kH = 540;
+  // A shop document: the default lens, not one a script left on the view.
+  state.camera->SetFOV(Camera::kDefaultFovDegrees);
   FitCameraToDocument(state, static_cast<float>(kW) / static_cast<float>(kH));
   if (const conv::NamedView* v = conv::FindView("iso"))
     state.camera->SnapToView(glm::vec3(v->toCamera), glm::vec3(v->up));

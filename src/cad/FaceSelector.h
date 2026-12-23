@@ -31,6 +31,9 @@ struct Face {
 struct Ray {
   glm::vec3 origin;
   glm::vec3 direction;
+  // Camera::LensScale of the camera it was cast from: an edge is picked
+  // within some pixels of the cursor, and a pixel's angle is the lens's.
+  float lens = 1.0f;
 };
 
 struct RayHit {

@@ -277,7 +277,17 @@ void DrawViewMenu(AppState& state) {
       // — otherwise a tumbled view leaves up near-parallel to the new forward
       // and the reset view is degenerate (right = forward x up collapses).
       state.camera->SetUp(conv::kWorldUpF);
+      state.camera->SetFOV(Camera::kDefaultFovDegrees);
     }
+  }
+  // Only while a script has left another lens on the camera (set_camera's
+  // fov_deg): what it is, and the way back without moving the view.
+  if (state.camera && state.camera->GetFOV() != Camera::kDefaultFovDegrees) {
+    char label[64];
+    std::snprintf(label, sizeof label, "Reset Lens (%g°)###reset_lens",
+                  state.camera->GetFOV());
+    if (ImGui::MenuItem(label))
+      state.camera->ResetLens();
   }
   if (ImGui::MenuItem("Fit View", Hint(state, "view.fit").c_str()))
     RunCommand(state, "view.fit");

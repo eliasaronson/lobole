@@ -331,6 +331,63 @@ TEST_CASE("A 0.1 mm film keeps its own depth at 40 m", "[camera][depth]") {
   }
 }
 
+TEST_CASE("Resetting the lens keeps the target's size on screen", "[camera]") {
+  for (const float fov : {8.0f, 30.0f, 90.0f}) {
+    Camera cam;
+    cam.SetAspectRatio(1.5f);
+    cam.SetTarget(glm::vec3(10.0f, -4.0f, 7.0f));
+    cam.SetFOV(fov);
+    cam.SetDistance(400.0f);
+    // A millimetre at the target, across the view, in clip space.
+    const auto size = [&] {
+      const auto x = [&](const glm::vec3& p) {
+        const glm::vec4 c =
+            cam.GetProjectionMatrix() * cam.GetViewMatrix() * glm::vec4(p, 1);
+        return c.x / c.w;
+      };
+      return x(cam.GetTarget() + cam.GetRight()) - x(cam.GetTarget());
+    };
+    const float before = size();
+    const glm::vec3 look = cam.GetForward();
+    if (fov == Camera::kDefaultFovDegrees)
+      CHECK(cam.ViewDistance() == cam.GetDistance());
+    cam.ResetLens();
+    CHECK(cam.GetFOV() == Camera::kDefaultFovDegrees);
+    CHECK_THAT(size(), WithinRel(before, 1e-3f));
+    CHECK(glm::length(cam.GetForward() - look) < 1e-5f);
+  }
+}
+
+TEST_CASE("A lens reset while a view turns lands at the same size",
+          "[camera]") {
+  Camera cam;
+  cam.SetFOV(90.0f);
+  cam.SetDistance(100.0f);
+  const float want = cam.ViewDistance();
+  cam.AlignToFace(cam.GetTarget(), glm::vec3(1, 0, 0));
+  cam.Update(0.3f);
+  cam.ResetLens();
+  cam.Update(5.0f);
+  CHECK_FALSE(cam.IsAnimating());
+  CHECK_THAT(cam.GetDistance(), WithinRel(want, 1e-4f));
+}
+
+TEST_CASE("A pan keeps the point under the cursor's pace at any lens",
+          "[camera]") {
+  // The same drag moves the target the same share of the frame.
+  const auto share = [](float fov) {
+    Camera cam;
+    cam.SetFOV(fov);
+    cam.SetDistance(300.0f);
+    const glm::vec3 was = cam.GetTarget();
+    cam.Pan(50.0, 0.0);
+    return glm::length(cam.GetTarget() - was) /
+           (300.0f * std::tan(glm::radians(0.5f * fov)));
+  };
+  CHECK_THAT(share(10.0f), WithinRel(share(30.0f), 1e-3f));
+  CHECK_THAT(share(100.0f), WithinRel(share(30.0f), 1e-3f));
+}
+
 TEST_CASE("The projection for an aspect is the viewport's", "[camera][depth]") {
   Camera cam;
   cam.SetAspectRatio(1.25f);

@@ -379,7 +379,7 @@ void AppendOriginGizmo(const AppState& state,
   // always drawn (it opens at ~22 mm out), and it stays that arrow on a part
   // a thousand times the size.
   const float L = state.camera
-                      ? std::max(0.065f * state.camera->GetDistance(), 0.1f)
+                      ? std::max(0.065f * state.camera->ViewDistance(), 0.1f)
                       : 1.5f;
   const float h = L * 0.147f; // arrowhead, in the same proportion as before
   struct Axis {
@@ -407,8 +407,9 @@ void AppendCogMarker(const AppState& state, std::vector<LineVertex3D>& lines) {
     return;
   // A small screen-stable 3-axis cross at the center of mass. Drawn in the
   // no-depth gizmo channel so it stays visible inside solid geometry.
-  const float L =
-      state.camera ? std::max(0.05f * state.camera->GetDistance(), 0.1f) : 1.0f;
+  const float L = state.camera
+                      ? std::max(0.05f * state.camera->ViewDistance(), 0.1f)
+                      : 1.0f;
   const glm::vec3 c = state.cogWorld;
   const glm::vec3 col(0.98f, 0.80f, 0.20f); // amber, distinct from the axes
   const glm::vec3 ax[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -438,8 +439,9 @@ void AppendMassItemMarkers(AppState& state, std::vector<LineVertex3D>& lines) {
       if (const auto w = assembly::MassItemWorld(item, flat))
         at.push_back(glm::vec3(*w));
   }
-  const float L =
-      state.camera ? std::max(0.03f * state.camera->GetDistance(), 0.1f) : 1.0f;
+  const float L = state.camera
+                      ? std::max(0.03f * state.camera->ViewDistance(), 0.1f)
+                      : 1.0f;
   const glm::vec3 col(0.80f, 0.45f, 0.95f); // violet, beside the amber CoG
   const glm::vec3 ax[3] = {{L, 0, 0}, {0, L, 0}, {0, 0, L}};
   for (const glm::vec3& c : at)

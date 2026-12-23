@@ -265,6 +265,9 @@ def main():
                 ("a camera key that is not one",
                  [{"camera": {"fov": 3}}],
                  ["sub_frames[0]", "'fov'", "target"]),
+                ("a lens out of range",
+                 [{"camera": {"fov_deg": 1}}],
+                 ["sub_frames[0]", "fov_deg", "2 to 120"]),
                 ("a camera on its target",
                  [{"camera": {"eye": [1, 2, 3], "target": [1, 2, 3]}}],
                  ["sub_frames[0]", "eye"])):

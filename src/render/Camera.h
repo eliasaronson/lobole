@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 // Orbit camera. Orientation is stored as a unit quaternion about an orbit
@@ -26,6 +27,11 @@ public:
   // (commercial CAD sits near-orthographic); 30 is that look while a
   // solid still gets its depth cues.
   static constexpr float kDefaultFovDegrees = 30.0f;
+  // What set_camera's `fov_deg` takes: about a 700 mm to a 7 mm lens on a
+  // full-frame camera. Past the ends a picture is a fraction of a degree or
+  // mostly stretched edges.
+  static constexpr float kMinFovDegrees = 2.0f;
+  static constexpr float kMaxFovDegrees = 120.0f;
 
   // Shared initial/reset isometric view: farther out than the previous
   // millimetre-scale framing while retaining a useful empty-workspace view.
@@ -123,10 +129,30 @@ public:
     UpdateProjectionMatrix();
   }
   float GetFOV() const { return m_fov; } // vertical, degrees
+  // How much more this lens sees across than the default one from the same
+  // place: 1 for the default lens, exactly.
+  float LensScale() const {
+    if (m_fov == kDefaultFovDegrees)
+      return 1.0f;
+    return std::tan(glm::radians(0.5f * m_fov)) /
+           std::tan(glm::radians(0.5f * kDefaultFovDegrees));
+  }
+  // The distance from which the default lens would see the target as big as
+  // this camera does. What is drawn, dragged or picked at one size on screen
+  // is a fraction of THIS, not of GetDistance(), which says how far the eye
+  // is and nothing of how large things look.
+  float ViewDistance() const { return m_distance * LensScale(); }
+  // Back to the default lens, moved along the line of sight so the target
+  // stays the size it is.
+  void ResetLens();
   float GetAspectRatio() const { return m_aspectRatio; }
   // Zoom-out limit. Fit raises it to track the scene size — a fixed cap
   // silently pinned the camera inside anything bigger than ~40mm.
   void SetMaxDistance(float maxDistance) { m_maxDistance = maxDistance; }
+  // Room to stand `distance` away: the limit is raised, never lowered.
+  void AllowDistance(float distance) {
+    m_maxDistance = std::max(m_maxDistance, distance);
+  }
 
   // Matrix getters
   const glm::mat4& GetViewMatrix() const { return m_viewMatrix; }
@@ -168,6 +194,11 @@ public:
   // direction is vertical).
   void AlignToFace(const glm::vec3& faceCenter, const glm::vec3& faceNormal,
                    float distance = 0.0f, glm::vec3 up = conv::kWorldUpF);
+  // AlignToFace about the current pivot, for a NAMED view (the menu's, the view
+  // cube's, their shortcuts): through the default lens, so one a script left
+  // is not what every view is seen through from then on.
+  void AlignToNamedView(const glm::vec3& toCamera,
+                        glm::vec3 up = conv::kWorldUpF);
   // Instantly look at the current pivot from `direction` (unit offset from
   // pivot toward the camera) with `up` as screen-up. Cancels any animation —
   // remote callers need the very next frame to render the final view.

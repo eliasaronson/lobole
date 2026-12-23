@@ -290,6 +290,7 @@ Ray FaceSelector::ScreenToWorldRay(float screenX, float screenY,
   // From the near plane (view z = -near), where the drawn picture starts.
   ray.origin = eye + glm::mat3(viewInv) * dirView * camera.GetNearPlane();
   ray.direction = dirWorld;
+  ray.lens = camera.LensScale();
 
   LOG_TRACE("Ray: Origin({}, {}, {}), Dir({}, {}, {})", ray.origin.x,
             ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y,
@@ -594,9 +595,10 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray) const {
 }
 
 EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
-  // Pick radius as an angle off the ray (~0.8° ≈ a handful of pixels at a
-  // typical FOV), so the tolerance tracks zoom without needing the camera.
-  constexpr float kTanPickAngle = 0.014f;
+  // Pick radius as an angle off the ray (~0.8° ≈ a handful of pixels through
+  // the default lens, and as many through any other), so the tolerance tracks
+  // zoom without needing the camera.
+  const float tanPickAngle = 0.014f * ray.lens;
   constexpr float kMinRadius = 1e-4f; // absolute floor very close to the eye
 
   EdgeHit best;
@@ -622,7 +624,7 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
       const glm::vec3 c = 0.5f * (mesh->boundsMin + mesh->boundsMax);
       const float depth = glm::dot(c - ray.origin, ray.direction);
       const float pad =
-          std::max(kTanPickAngle * std::max(depth, 0.0f), kMinRadius);
+          std::max(tanPickAngle * std::max(depth, 0.0f), kMinRadius);
       if (!RayHitsBounds(ray, mesh->boundsMin - glm::vec3(pad),
                          mesh->boundsMax + glm::vec3(pad)))
         continue;
@@ -654,7 +656,7 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
           continue; // behind the eye
         const float perp = glm::length(onSeg - (ray.origin + t * u));
 
-        const float radius = std::max(kTanPickAngle * t, kMinRadius);
+        const float radius = std::max(tanPickAngle * t, kMinRadius);
         if (perp > radius)
           continue;
         // Cut away by a section: invisible, so unpickable. Tested on the
@@ -696,11 +698,11 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
         // One hundredth of the pick radius: well under a pixel, so this only
         // fires between edges nobody could aim between, and no pick that was
         // already decided changes.
-        constexpr float kAngularTie = kTanPickAngle * 0.01f;
+        const float angularTie = tanPickAngle * 0.01f;
         const bool first = !best.hit;
-        const bool better = angular < bestAngular - kAngularTie;
+        const bool better = angular < bestAngular - angularTie;
         const bool nearerTie =
-            !first && angular < bestAngular + kAngularTie && t < best.distance;
+            !first && angular < bestAngular + angularTie && t < best.distance;
         if (first || better || nearerTie) {
           // The bar stays the BEST angle seen, not the accepted one, so a run
           // of nearer-but-slightly-worse candidates cannot walk it outward.

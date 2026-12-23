@@ -33,7 +33,7 @@ constexpr glm::vec4 kHoverLine{1.0f, 0.72f, 0.22f, 0.42f};
 // an arrowhead, an arc radius — has to be scaled by how far away we are or
 // it is a speck on a dock and a wall on a bolt.
 float WorldPerPixelish(const AppState& state) {
-  return state.camera ? state.camera->GetDistance() * 0.0016f : 0.01f;
+  return state.camera ? state.camera->ViewDistance() * 0.0016f : 0.01f;
 }
 
 // An arrowhead at `tip` pointing along `dir`, drawn in the plane facing the

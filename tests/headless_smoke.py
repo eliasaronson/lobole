@@ -304,6 +304,24 @@ def main():
                "a refused set_camera leaves the camera where it was")
         v = d.call("set_camera", direction=[0, 0, 1], up=[0.03, 0, 1])
         expect(v["position"][2] > v["target"][2], "1.7 degrees is enough")
+        # The lens: answered, out of range refused naming the range, the eye
+        # where it was; a named view goes back to 30 degrees.
+        eye = v["position"]
+        expect(v["fov_deg"] == 30.0, "the default lens is 30 degrees")
+        v = d.call("set_camera", fov_deg=70)
+        expect(v["fov_deg"] == 70.0 and v["position"] == eye,
+               f"set_camera fov_deg changes the lens and nothing else: {v}")
+        for bad in (0, 1.9, 120.5, 180, -30):
+            expect_error(d, "set_camera", "2 to 120", fov_deg=bad)
+        for bad in ("30", None, [30]):
+            expect_error(d, "set_camera", "fov_deg", fov_deg=bad)
+        # Nothing of a refused call is done: not its other keys either.
+        expect_error(d, "set_camera", "2 to 120", fov_deg=500,
+                     target=[9, 9, 9])
+        expect(d.call("set_camera") == v, "a refused lens changes nothing")
+        v = d.call("view", name="front", fit=False)
+        expect(d.call("get_state")["camera"]["fov_deg"] == 30.0,
+               "a named view is seen through the default lens")
         # ...and on an ASSEMBLY tab (viewport state, not part state).
         d.call("add_assembly", name="CamAsm")
         d.call("set_active_part", name="CamAsm")
@@ -378,6 +396,15 @@ def main():
             got = worst_ndc(d.call("get_state")["camera"], w / h)
             expect(got <= 1.0,
                    f"fit for {w}x{h} left a corner {got:.3f} out of frame")
+        # Through any lens: all of it in the frame, and the frame filled.
+        for fov in (2, 12, 75, 120):
+            d.call("view", name="top")
+            d.call("set_camera", fov_deg=fov)
+            d.call("fit_view", width=1200, height=800)
+            got = worst_ndc(d.call("get_state")["camera"], 1.5)
+            expect(0.7 < got <= 1.0, f"a fit through {fov} degrees frames "
+                                     f"the part ({got:.3f})")
+        d.call("view", name="top")
         # Both or neither: half an aspect is not an aspect.
         expect_error(d, "fit_view", "width AND height", width=800)
 

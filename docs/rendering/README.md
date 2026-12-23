@@ -1262,6 +1262,37 @@ part way through shows half of it. The `view` RPC snaps rather
 than animates; `menu_click`, the view cube and align-to-face do not, which is
 why the wait sits where every capture passes through.
 
+### The lens
+
+`set_camera {fov_deg}` sets the vertical field of view, 2 to 120 degrees
+(`Camera::kMinFovDegrees`, `kMaxFovDegrees`); another number is refused naming
+the range. The eye stays where it is, so a `fit_view` after it frames the
+model again: a long lens from far off, a wide one from close by. It is part
+of the one camera every tab shares, so every picture is taken through it --
+the viewport, `screenshot`, a quick or traced still, a `sub_frames` camera
+(which takes the same key) -- and `set_camera` and `get_state.camera` report
+it. Like the rest of the camera it is not saved with the project.
+
+A named view (`view`, `screenshot {view}`, `render_sheet`, the menu, the view
+cube) goes back to 30 degrees, as does Reset Camera: a view chosen by name
+looks the same whatever a script did before. `Camera::ResetLens` moves the eye
+along the line of sight as it does so, and the target keeps its size on
+screen. A CAM setup sheet's picture is always through 30 degrees.
+
+Two rules for code that reads the camera:
+
+- What maps between screen and world goes through the projection matrix, and
+  is right at any lens (picking rays, sketch picks, SSAO, the sky, the traced
+  rays).
+- What is to be one SIZE on screen -- a handle, an arrowhead, a pan's step --
+  is a fraction of `Camera::ViewDistance()`, never of `GetDistance()`: how far
+  away the default lens would see the target as large. The edge pick's radius
+  and the outdoor still's shadow box scale by `LensScale()` for the same
+  reason. All are exactly their old values at 30 degrees.
+
+`tests/render_lens_smoke.py` holds a screenshot, a quick and a traced still, a
+sub-frame and a fit to the projected corners of a block at several lenses.
+
 ## RPCs
 
 | method | what |
@@ -1273,7 +1304,7 @@ why the wait sits where every capture passes through.
 | `rt_build` | build the ray-tracing acceleration structures (`ok`, `geometry_count`, `has_tlas`) |
 | `set_render_options {shadows, ssao, shadow_map}` | session render quality |
 | `frame_stats {window, hud, reset, renders}` | frame and GPU pass timing ([frame-pacing.md](frame-pacing.md)) |
-| `view`, `fit_view {width?, height?}`, `set_camera` | camera; `get_state.camera` reports `fov_deg` and `aspect`. `set_camera` refuses an `up` within 1° of the view direction (it would set no roll), naming the angle, and leaves the camera where it was; `up` alone re-rolls the current view |
+| `view`, `fit_view {width?, height?}`, `set_camera` | camera; `get_state.camera` reports `fov_deg` and `aspect`, and `set_camera {fov_deg}` sets the [lens](#the-lens). `set_camera` refuses an `up` within 1° of the view direction (it would set no roll), naming the angle, and leaves the camera where it was; `up` alone re-rolls the current view |
 | `set_section` / `add_section` / `update_section` | section clip planes |
 | `set_material`, `set_appearance` | the look of a body, or with `element` of one face ([materials.md](materials.md#a-face-of-its-own)) |
 
@@ -1310,6 +1341,8 @@ renderer, and by looking at the pictures.
   call, then one projection; **`tests/offscreen_smoke.py`** — a `--headless`
   instance with its renderer up: GPU pass timing, the captures, a
   deterministic traced PNG.
+- **`tests/render_lens_smoke.py`** — every kind of picture through three
+  lenses ([the lens](#the-lens)).
 - `render_quick_smoke`, `render_still_reach_smoke`, `render_glass_smoke`,
   `render_furnace_smoke`, `render_bounce_smoke`, `still_noise_smoke`
   ([still-render.md](still-render.md#tests)); `render_finish_smoke`

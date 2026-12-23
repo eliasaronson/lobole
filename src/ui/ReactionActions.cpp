@@ -292,7 +292,7 @@ size_t AppendReactionCaseArrows(AppState& state, std::vector<PrimVertex>& out) {
   if (!(largest > 0.0))
     return 0;
   const float reach =
-      state.camera ? 0.12f * state.camera->GetDistance() : 20.0f;
+      state.camera ? 0.12f * state.camera->ViewDistance() : 20.0f;
   // Teal where the split is the statics' own, amber where it is the
   // least-norm share of an indeterminate one.
   const glm::vec4 known(0.25f, 0.80f, 0.78f, 1.0f);

@@ -18,9 +18,9 @@
 // use the exact same geometry.
 namespace ui {
 
-// Roughly-constant on-screen handle size from the camera distance.
+// Roughly-constant on-screen handle size, whatever the zoom and the lens.
 inline float GizmoScale(const AppState& state) {
-  return state.camera ? std::max(0.13f * state.camera->GetDistance(), 0.1f)
+  return state.camera ? std::max(0.13f * state.camera->ViewDistance(), 0.1f)
                       : 1.0f;
 }
 

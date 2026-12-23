@@ -445,11 +445,12 @@ struct OutdoorStill {
 };
 
 // The shadow map round what the camera looks at, half as far again on every
-// side as the camera stands from it.
+// side as the camera stands from it (as the default lens would: a long lens
+// from far off sees no more than a short one close by).
 static glm::vec4 OutdoorShadowFocus() {
   const glm::vec3 target = g_Camera->GetTarget();
   const float reach = glm::length(g_Camera->GetPosition() - target);
-  return {target, 1.5f * std::max(reach, 1e-3f)};
+  return {target, 1.5f * std::max(reach * g_Camera->LensScale(), 1e-3f)};
 }
 
 // Where the ground goes, the path tracer's catcher as a matte floor: just

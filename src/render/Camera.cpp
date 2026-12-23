@@ -173,7 +173,7 @@ void Camera::Pan(double deltaX, double deltaY) {
   const glm::vec3 right = GetRight();
   const glm::vec3 up = GetUp();
 
-  const float panScale = m_panSensitivity * m_distance; // tracks zoom
+  const float panScale = m_panSensitivity * ViewDistance(); // tracks zoom
 
   // Content follows the cursor: drag right moves the model right (camera
   // left), drag down moves the model down (camera up). Moving the pivot moves
@@ -214,6 +214,21 @@ void Camera::AlignToFace(const glm::vec3& faceCenter,
   const glm::vec3 n = glm::normalize(faceNormal);
   const glm::vec3 newPosition = faceCenter + n * distance;
   AnimateToPosition(newPosition, faceCenter, 1.0f, up);
+}
+
+void Camera::AlignToNamedView(const glm::vec3& toCamera, glm::vec3 up) {
+  ResetLens();
+  AlignToFace(m_pivot, toCamera, 0.0f, up);
+}
+
+void Camera::ResetLens() {
+  const float distance = ViewDistance();
+  // A view still turning keeps turning, at the distances this lens needs.
+  m_animStartDistance *= LensScale();
+  m_animEndDistance *= LensScale();
+  SetFOV(kDefaultFovDegrees);
+  AllowDistance(distance);
+  SetDistance(distance);
 }
 
 void Camera::SnapToView(const glm::vec3& direction, const glm::vec3& up) {

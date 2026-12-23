@@ -169,8 +169,8 @@ using remote::Vec3ToJson;
   return v.get<bool>();
 }
 // The camera `cam` moved as set_camera's params say (target, eye, direction,
-// up, distance: in that order, each optional), or a refusal: set_camera, and
-// the `camera` of a render_still sub-frame.
+// up, distance: in that order, each optional; fov_deg moves nothing), or a
+// refusal: set_camera, and the `camera` of a render_still sub-frame.
 [[nodiscard]] static Camera CameraMoved(Camera cam,
                                         const remote::RpcParams& p) {
   // Checked before anything moves. 1e308 narrowed to float is infinity,
@@ -183,6 +183,17 @@ using remote::Vec3ToJson;
                                "mm; got " +
                                p.at("distance").dump());
     distance = static_cast<float>(d);
+  }
+  if (p.contains("fov_deg")) {
+    const double fov = p.at("fov_deg").get<double>();
+    if (!(fov >= Camera::kMinFovDegrees && fov <= Camera::kMaxFovDegrees))
+      throw std::runtime_error(
+          std::format("fov_deg is the vertical field of view, {} to {} "
+                      "degrees ({} is the default lens); got {}",
+                      Camera::kMinFovDegrees, Camera::kMaxFovDegrees,
+                      Camera::kDefaultFovDegrees, p.at("fov_deg").dump()));
+    // The eye stays: the lens is what changes.
+    cam.SetFOV(static_cast<float>(fov));
   }
   // The camera is float; a value past its range is refused, never
   // narrowed to infinity (a NaN camera answered with nulls before).
@@ -243,6 +254,7 @@ using remote::Vec3ToJson;
     const glm::vec3 up =
         p.contains("up") ? vec3(p["up"], "up") : conv::kWorldUpF;
     cam.SnapToView(glm::normalize(offset), up);
+    cam.AllowDistance(glm::length(offset)); // where it was asked to stand
     cam.SetDistance(glm::length(offset));
   }
   if (p.contains("direction")) {
@@ -272,7 +284,7 @@ ReadSubFrames(ui::AppState& state, const json& list) {
   const std::string takes =
       "sub_frames is a list of 1 to " + std::to_string(ui::kMaxSubFrames) +
       " {pose?: {occurrences, mates, spins, routes}, camera?: {target, eye, "
-      "direction, up, distance}}, evenly spaced over the shutter";
+      "direction, up, distance, fov_deg}}, evenly spaced over the shutter";
   if (!list.is_array() || list.empty() || list.size() > ui::kMaxSubFrames)
     throw std::runtime_error(takes + "; got " +
                              (list.is_array()
@@ -321,10 +333,11 @@ ReadSubFrames(ui::AppState& state, const json& list) {
       if (aimed) {
         if (!e.at("camera").is_object() || e.at("camera").empty())
           throw std::runtime_error("camera is an object {target, eye, "
-                                   "direction, up, distance}, at least one");
+                                   "direction, up, distance, fov_deg}, at "
+                                   "least one");
         const remote::RpcParams p(e.at("camera"));
         f.camera = CameraMoved(*state.camera, p);
-        only(p, "camera", "target, eye, direction, up and distance");
+        only(p, "camera", "target, eye, direction, up, distance and fov_deg");
       }
     } catch (const std::exception& why) {
       throw std::runtime_error(at + ": " + why.what());
@@ -544,6 +557,7 @@ bool ApplyStandardView(ui::AppState& state, const std::string& name, bool fit,
   // the free part of the viewport is (docs/ui/README.md#viewport), so a snap
   // AFTER it swung the model about that aim and out of the frame it was
   // fitted to.
+  state.camera->ResetLens(); // as the GUI's named views
   state.camera->SnapToView(glm::vec3(v->toCamera), glm::vec3(v->up));
   if (fit) {
     if (boxMin != nullptr && boxMax != nullptr)
@@ -884,7 +898,9 @@ static constexpr remote::MethodDoc kViewMethods[] = {
     {"view",
      "Orient the camera to a named view {name: front|back|left|right|top|"
      "bottom|iso}. Answers where it stands: `position` and `target` (mm), "
-     "`distance` (mm) between them, `fov_deg` and the viewport's `aspect`.",
+     "`distance` (mm) between them, `fov_deg` and the viewport's `aspect`. "
+     "A named view is seen through the default lens, 30 degrees: give "
+     "set_camera's `fov_deg` after it.",
      "fit?:bool, name:@views", remote::NoFlags,
      remote::Returns<remote::ViewAnswer>()},
     {"fit_view",
@@ -900,13 +916,20 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "height?:number, width?:number", remote::NoFlags,
      remote::Returns<remote::Done>()},
     {"set_camera",
-     "Direct camera control {target?, eye?, direction?, up?, distance?}. "
+     "Direct camera control {target?, eye?, direction?, up?, distance?, "
+     "fov_deg?}. "
      "NOTE: direction points from target TOWARD the camera (a view-from "
      "vector); passing eye [x,y,z] derives direction+distance instead. "
      "`distance` and every point here are model MILLIMETRES. `up` sets "
      "the roll, so it is refused within 1 degree of the view direction "
-     "(eye to target), where it would fix none.",
+     "(eye to target), where it would fix none. `fov_deg` is the lens, the "
+     "VERTICAL field of view in degrees, 2 to 120 (default 30): the eye stays "
+     "where it is, so fit_view after it to frame the model again. It holds for "
+     "every picture until another is given or a named view (`view`, "
+     "render_sheet) goes back to 30; it is not saved. Answers `position`, "
+     "`target`, `distance` and `fov_deg`.",
      "direction?:number[3], distance?:number, eye?:number[3], "
+     "fov_deg?:number, "
      "target?:number[3], up?:number[3]",
      remote::BuildAware, remote::Returns<remote::SetCameraAnswer>()},
     {"orient_to_face",
@@ -3426,6 +3449,20 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     uint32_t samples = p.value("samples", 512u);
     uint32_t seed = p.value("seed", 1u);
     std::string path = p.value("path", std::string("render.png"));
+    // The same picture before the tone curve, for whoever measures it
+    // (docs/rendering/still-render.md#measuring-noise).
+    std::string linearPath;
+    if (p.contains("linear_path")) {
+      linearPath = p.at("linear_path").get<std::string>();
+      if (std::filesystem::path(linearPath).extension() != ".pfm")
+        throw std::runtime_error("linear_path is a .pfm file (32-bit float "
+                                 "rgb in linear light); got " +
+                                 p.at("linear_path").dump());
+      if (linearPath == path)
+        throw std::runtime_error("linear_path is a second file beside `path`'s "
+                                 "PNG; both name " +
+                                 linearPath);
+    }
     bool ground = p.value("ground", true); // shadow-catcher plane
     // Frame the model for THIS picture before taking it. Off by default —
     // the camera the caller set is the camera they get — but asking for it
@@ -3449,20 +3486,6 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // itself, which is what it was before there was a choice; "sky" is the
     // procedural outdoor sky, which lights the model as well as backing it
     // (docs/rendering/still-render.md#the-sky).
-    // The same picture before the tone curve, for whoever measures it
-    // (docs/rendering/still-render.md#measuring-noise).
-    std::string linearPath;
-    if (p.contains("linear_path")) {
-      linearPath = p.at("linear_path").get<std::string>();
-      if (std::filesystem::path(linearPath).extension() != ".pfm")
-        throw std::runtime_error("linear_path is a .pfm file (32-bit float "
-                                 "rgb in linear light); got " +
-                                 p.at("linear_path").dump());
-      if (linearPath == path)
-        throw std::runtime_error("linear_path is a second file beside `path`'s "
-                                 "PNG; both name " +
-                                 linearPath);
-    }
     const std::string backdrop = p.value("backdrop", std::string("studio"));
     if (backdrop != "studio" && backdrop != "environment" &&
         backdrop != "sky") {
@@ -3534,6 +3557,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     remote::RenderStillAnswer result;
     result.ok = ok;
     result.path = path;
+    if (!linearPath.empty())
+      result.linear_path = linearPath;
     result.width = width;
     result.height = height;
     result.samples = samples;
@@ -3557,8 +3582,6 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
   // Part-document domain modules (disjoint method sets; order doesn't matter).
   if (doc) {
-    if (!linearPath.empty())
-      result.linear_path = linearPath;
     if (auto r = remote::HandleModelingRpc(state, *doc, m, p))
       return *r;
   }
@@ -4054,8 +4077,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "set_camera") {
     // Direct camera control (the view/fit RPCs only snap to standard views):
     // params: {target?: [x,y,z], direction?: [x,y,z] (unit offset from target
-    // toward the camera), up?: [x,y,z], distance?: mm}. Applied in that
-    // order; each field optional. Works headless (camera state only).
+    // toward the camera), up?: [x,y,z], distance?: mm, fov_deg?: degrees}.
+    // Applied in that order; each field optional. Works headless (camera state
+    // only).
     if (!state.camera)
       throw std::runtime_error("no camera");
     // Read whole before anything moves. A call that places the whole camera
@@ -4073,7 +4097,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     cam = CameraMoved(cam, p);
     return remote::Answer(remote::SetCameraAnswer{
         remote::Xyz(cam.GetPosition()), remote::Xyz(cam.GetTarget()),
-        cam.GetDistance()});
+        cam.GetDistance(), cam.GetFOV()});
   }
   if (m == "reset_layout") {
     // Rebuild the default dock layout (panels re-docked to their edges) — the

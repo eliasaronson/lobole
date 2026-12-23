@@ -3734,9 +3734,9 @@ bool HandleLoadDragInput(AppState& state, const Ray& ray, bool clicked,
     }
     const glm::vec3 dir = glm::normalize(
         glm::vec3(load->direction.x, load->direction.y, load->direction.z));
-    const float len = state.camera
-                          ? std::max(0.055f * state.camera->GetDistance(), 1.2f)
-                          : 1.2f;
+    const float len =
+        state.camera ? std::max(0.055f * state.camera->ViewDistance(), 1.2f)
+                     : 1.2f;
     const float t =
         RayAxisParam(ray.origin, ray.direction, glm::vec3(0.0f), dir);
     const double scale =
@@ -3772,7 +3772,7 @@ namespace {
 // peak marker uses the same rule): a fixed 1.2 model-mm arrow vanished
 // entirely on a 90 mm part.
 float GlyphLength(const AppState& state) {
-  return state.camera ? std::max(0.055f * state.camera->GetDistance(), 1.2f)
+  return state.camera ? std::max(0.055f * state.camera->ViewDistance(), 1.2f)
                       : 1.2f;
 }
 

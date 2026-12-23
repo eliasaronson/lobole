@@ -364,7 +364,7 @@
   "set_assembly_sequence": ["allowance_mm", "allowance_mm_expr", "steps"],
   "set_cam_op": ["bottom_z", "bottom_z_expr", "climb", "corner_relief", "cut_angle_deg", "cut_angle_deg_expr", "cutter_comp", "depth_mm", "depth_mm_expr", "drilled_bores", "drilled_bores_expr", "edge_size", "edge_size_expr", "enabled", "expect_revision", "finish_stock", "finish_stock_expr", "finish_tool", "id", "index_a_deg", "index_a_deg_expr", "job", "lead_arcs", "lead_mm", "lead_mm_expr", "name", "passes", "passes_expr", "peck", "peck_expr", "rest_from_tool", "rotary_pattern", "sample_step_mm", "sample_step_mm_expr", "side", "stepdown", "stepdown_expr", "stepover", "stepover_expr", "stock_to_leave", "stock_to_leave_expr", "tabs", "target", "targets", "tool", "top_z", "top_z_expr", "type", "use_outline", "width_mm", "width_mm_expr", "z_step_mm", "z_step_mm_expr"],
   "set_cam_setup": ["chuck", "expect_revision", "fit_arcs", "flip", "grip_mm", "grip_mm_expr", "has_rotary_axis", "held_in", "holding", "id", "job", "lay_face_up", "machine", "name", "order", "origin_at", "post", "reach_offset", "reach_offset_expr", "rotary", "rotation_a", "rotation_a_expr", "safe_z", "safe_z_expr", "split_output", "stock", "tailstock", "tool"],
-  "set_camera": ["direction", "distance", "eye", "target", "up"],
+  "set_camera": ["direction", "distance", "eye", "fov_deg", "target", "up"],
   "set_configuration": ["id", "mate_overrides", "name", "parameter_overrides", "suppressed_features", "suppressed_mates", "suppressed_occurrences", "suppressed_relations", "unsuppressed_features"],
   "set_datum_feature": ["element", "feature_id", "letter", "part"],
   "set_derived_follow": ["feature_id", "follow"],

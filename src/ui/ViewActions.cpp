@@ -153,11 +153,11 @@ void FitCameraToBox(AppState& state, const glm::vec3& min, const glm::vec3& max,
   state.cameraFit.pending = false;
   const glm::vec3 center = (min + max) * 0.5f;
 
-  // The vertical half-FOV is fixed; the horizontal one is tan(fovY/2)*aspect,
-  // so in a portrait-ish viewport (aspect < 1 — e.g. the central region of a
-  // tall tiled window) the width is what gates the fit. The old radius*2.5
-  // constant was exactly the vertical fit for the 45-degree FOV and silently
-  // assumed a landscape viewport.
+  // The vertical half-FOV is the lens's; the horizontal one is
+  // tan(fovY/2)*aspect, so in a portrait-ish viewport (aspect < 1 — e.g. the
+  // central region of a tall tiled window) the width is what gates the fit. The
+  // old radius*2.5 constant was exactly the vertical fit for the 45-degree FOV
+  // and silently assumed a landscape viewport.
   Camera& cam = *state.camera;
   const float tanHalfV = std::tan(0.5f * glm::radians(cam.GetFOV()));
   // The aspect of the picture being framed, which is NOT always the
@@ -196,8 +196,10 @@ void FitCameraToBox(AppState& state, const glm::vec3& min, const glm::vec3& max,
   // for the sub-frame too and no corner can leave it. The camera then aims
   // at A = Q - d (kx right + ky up), which puts Q's ray where c is.
   const float kx = c.x * tanHalfHFull, ky = c.y * tanHalfV;
-  const float tanHalfH = std::max(tanHalfHFull * h.x, 0.05f);
-  const float tanHalfSubV = std::max(tanHalfV * h.y, 0.05f);
+  // The floor is for a sliver of a frame, whatever the lens.
+  const float kFloor = 0.05f * cam.LensScale();
+  const float tanHalfH = std::max(tanHalfHFull * h.x, kFloor);
+  const float tanHalfSubV = std::max(tanHalfV * h.y, kFloor);
 
   // Fit the box AS IT PROJECTS, not its bounding sphere. The sphere is drawn
   // on the box's DIAGONAL, so anything that is not a cube got framed by a
@@ -269,6 +271,9 @@ void FitCameraToBox(AppState& state, const glm::vec3& min, const glm::vec3& max,
   distance = standoff(q);
   const glm::vec3 aim = q - distance * (kx * right + ky * up);
   cam.SetPivot(aim); // slides the view; SetTarget would rotate it
+  // Past the zoom-out limit when the model or the lens asks for it: held to
+  // the limit, the fit would crop.
+  cam.AllowDistance(distance);
   cam.SetDistance(distance);
 }
 } // namespace

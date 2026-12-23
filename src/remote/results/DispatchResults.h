@@ -951,8 +951,9 @@ struct SetCameraAnswer {
   std::array<double, 3> position;
   std::array<double, 3> target;
   double distance;
+  double fov_deg;
 };
-LOBOLE_RESULT(SetCameraAnswer, position, target, distance)
+LOBOLE_RESULT(SetCameraAnswer, position, target, distance, fov_deg)
 
 struct SelectFaceAnswer {
   std::array<double, 3> normal;
@@ -1072,8 +1073,8 @@ LOBOLE_RESULT(StillSun, azimuth_deg, elevation_deg)
 struct RenderStillAnswer {
   bool ok;
   std::string path;
-  uint64_t width;
   std::optional<std::string> linear_path;
+  uint64_t width;
   uint64_t height;
   std::string error;
   std::optional<std::string> mode;

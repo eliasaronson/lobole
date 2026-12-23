@@ -2973,13 +2973,16 @@ _reference("select_face", "Select a B-Rep face. Preferred: by STABLE element nam
           "from target toward the camera), up [x,y,z], and distance (mm, "
           "zoom). Each field optional, applied in that order. `up` sets "
           "the roll and is refused within 1 degree of the view direction. "
-          "Returns the resulting position/target/distance.")
+          "fov_deg: the lens, vertical, 2-120 (default 30); the eye stays, "
+          "so fit_view after it; view() resets it. "
+          "Returns position, target, distance, fov_deg.")
 def set_camera(target: list | None = None, eye: list | None = None,
                direction: list | None = None, up: list | None = None,
-               distance: float | None = None) -> dict:
+               distance: float | None = None,
+               fov_deg: float | None = None) -> dict:
     return _call("set_camera", **_given(target=target, eye=eye,
                                         direction=direction, up=up,
-                                        distance=distance))
+                                        distance=distance, fov_deg=fov_deg))
 
 
 _reference("reset_layout", "Rebuild the default panel layout (Model left, "

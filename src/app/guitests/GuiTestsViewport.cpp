@@ -1186,6 +1186,46 @@ void RegisterViewportGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(glm::length(fwd + glm::vec3(conv::kWorldFront)) < 0.02f);
   };
 
+  // set_camera can leave any lens on the camera, and nothing else in the
+  // window sets one: View says so while it is not the default, and both that
+  // row and a named view go back (docs/rendering/README.md#the-lens).
+  t = IM_REGISTER_TEST(engine, "viewport", "an_odd_lens_can_be_put_back");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    Doc()->AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::vec3(0, 0, 0), 60, 40, 12));
+    ctx->Yield(2);
+    ui::FitCameraToDocument(*s_App);
+    ctx->Yield(2);
+    ctx->MenuAction(ImGuiTestAction_Open, "View");
+    IM_CHECK(!ctx->ItemExists("//##Menu_00/###reset_lens"));
+    ctx->PopupCloseAll();
+
+    // Around the plate through a wide lens, and still picked where it shows.
+    s_App->camera->SetFOV(80.0f);
+    ui::FitCameraToDocument(*s_App);
+    ctx->Yield(2);
+    ctx->MouseMoveToPos(WorldToWindow(s_App->camera->GetTarget()));
+    ctx->Yield(2);
+    IM_CHECK(ui::SurfaceUnderCursor(*s_App).hit);
+    const float looks = s_App->camera->ViewDistance();
+    ctx->MenuClick("View/###reset_lens");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->camera->GetFOV(), Camera::kDefaultFovDegrees);
+    IM_CHECK(std::abs(s_App->camera->GetDistance() - looks) < 0.01f * looks);
+
+    s_App->camera->SetFOV(8.0f);
+    ctx->MenuClick("View/Standard Views/Front");
+    WaitFor(ctx, "the view to land",
+            [] { return !s_App->camera->IsAnimating(); });
+    IM_CHECK_EQ(s_App->camera->GetFOV(), Camera::kDefaultFovDegrees);
+
+    s_App->camera->SetFOV(8.0f);
+    ctx->MenuClick("View/Reset Camera");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->camera->GetFOV(), Camera::kDefaultFovDegrees);
+  };
+
 #endif
 
   // Fit frames the model in the largest rectangle of the viewport nothing
@@ -1370,7 +1410,7 @@ void RegisterViewportGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(3);
     IM_CHECK(s_App->sections[0].reverse);
     const glm::vec4 p1 = ui::SectionPlaneOf(*s_App, s_App->sections[0]);
-    IM_CHECK(glm::dot(glm::vec3(p1), n) < 0.0f);            // flipped normal
+    IM_CHECK(glm::dot(glm::vec3(p1), n) < 0.0f); // flipped normal
     IM_CHECK_EQ(s_App->gpu.sectionCapMeshes.size(), (size_t)2); // still capped
 
     // A second cut, which must intersect the first (and trim its caps).

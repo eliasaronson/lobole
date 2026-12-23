@@ -53,8 +53,9 @@ void AppendStudyMarker(const AppState& state,
   const SimulationState& sim = state.simulation;
   if (!sim.IsActive())
     return;
-  const float L =
-      state.camera ? std::max(0.06f * state.camera->GetDistance(), 0.1f) : 1.0f;
+  const float L = state.camera
+                      ? std::max(0.06f * state.camera->ViewDistance(), 0.1f)
+                      : 1.0f;
   const auto cross = [&](const glm::vec3& at, const glm::vec3& col, float len) {
     const glm::vec3 ax[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     for (const glm::vec3& a : ax) {

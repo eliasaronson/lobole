@@ -170,7 +170,12 @@ that size. The window title is the project name, `*` when dirty.
   `viewport/fit_uses_the_band_under_a_short_window`,
   `cam/fit_keeps_the_model_clear_of_the_tool` (every corner, not the
   centre) and the `[camera]` unit tests in `test_actions.cpp`.
-- The lens is 30° vertical (`Camera::kDefaultFovDegrees`).
+- The lens is 30° vertical (`Camera::kDefaultFovDegrees`). Only a script
+  sets another (`set_camera {fov_deg}`,
+  [the lens](../rendering/README.md#the-lens)); while one is on, View shows
+  "Reset Lens (N°)", which goes back without changing how large the target
+  looks, and a named view, the view cube and Reset Camera go back by
+  themselves (`viewport/an_odd_lens_can_be_put_back`).
 - **Reference geometry is sized by the part**: the base planes, datum quads,
   frame triads and the sketch grid derive from the document's reach
   (`ScenePlaneHalfExtent`), with the old small sizes as the empty-workspace

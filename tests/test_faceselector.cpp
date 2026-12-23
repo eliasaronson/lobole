@@ -270,6 +270,22 @@ TEST_CASE("PickEdge finds the edge under the ray and honors occlusion",
   faceRay.direction = glm::vec3(-1.0f, 0.0f, 0.0f);
   CHECK_FALSE(selector.PickEdge(faceRay).hit);
 
+  // The pick radius is some pixels, and a pixel's angle is the lens's: 0.2
+  // off the edge at 14 away is beside it through the default lens and on it
+  // through a wide one; 0.1 off is on it until the lens is a long one.
+  const auto beside = [&](float off, float lens) {
+    Ray r;
+    r.lens = lens;
+    const glm::vec3 across = glm::normalize(glm::vec3(1, -1, 0));
+    r.direction = glm::normalize(glm::vec3(-1, -1, 0));
+    r.origin = glm::vec3(2, 2, 1) - 14.0f * r.direction + off * across;
+    return selector.PickEdge(r).hit;
+  };
+  CHECK_FALSE(beside(0.25f, 1.0f));
+  CHECK(beside(0.25f, 2.0f));
+  CHECK(beside(0.1f, 1.0f));
+  CHECK_FALSE(beside(0.1f, 0.25f));
+
   // A ray toward the far edge (x=0, y=0) is blocked by the box: the front
   // face is hit well before the edge, so the pick rejects it.
   Ray blocked;

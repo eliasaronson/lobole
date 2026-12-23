@@ -256,8 +256,8 @@ void DrawViewCube(AppState& state) {
   if (homeHot) {
     clicked = false; // the cube must not also swallow this click
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      state.camera->AlignToFace(state.camera->GetTarget(),
-                                glm::vec3(conv::FindView("iso")->toCamera));
+      state.camera->AlignToNamedView(
+          glm::vec3(conv::FindView("iso")->toCamera));
     }
     ImGui::SetTooltip("Isometric view (Shift+7)");
   }
@@ -322,8 +322,7 @@ void DrawViewCube(AppState& state) {
   if (hotAny) {
     clicked = false; // the hotspot owns this click, not the face under it
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-      state.camera->AlignToFace(state.camera->GetTarget(),
-                                glm::normalize(hotDir));
+      state.camera->AlignToNamedView(glm::normalize(hotDir));
     ImGui::SetTooltip(hotIsCorner ? "Corner view" : "Edge view");
   }
 
@@ -354,8 +353,7 @@ void DrawViewCube(AppState& state) {
                   f.view->label);
     }
     if (hot && clicked)
-      state.camera->AlignToFace(state.camera->GetTarget(), f.normal, 0.0f,
-                                glm::vec3(f.view->up));
+      state.camera->AlignToNamedView(f.normal, glm::vec3(f.view->up));
   }
 
   // Draw the home corner last so it sits above the cube's faces.

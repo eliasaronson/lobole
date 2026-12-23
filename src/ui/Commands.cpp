@@ -275,8 +275,7 @@ void StandardView(AppState& s, const conv::NamedView& v) {
   // and the RPC's were rolled 180 degrees from each other.
   if (s.camera) {
     SettleCameraFit(s); // turns the fitted camera, when an open owes it
-    s.camera->AlignToFace(s.camera->GetTarget(), glm::vec3(v.toCamera), 0.0f,
-                          glm::vec3(v.up));
+    s.camera->AlignToNamedView(glm::vec3(v.toCamera), glm::vec3(v.up));
   }
 }
 
