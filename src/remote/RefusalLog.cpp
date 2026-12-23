@@ -200,9 +200,15 @@ void Write(Tally& t) {
   const TryLock lock(*t.file);
   if (!lock.Held())
     return;
+  // A line another write left half done (a full disk, a kill) ends here, not
+  // in the first line of this one.
+  bool cut = false;
+  if (std::ifstream in(*t.file, std::ios::binary);
+      in && in.seekg(-1, std::ios::end))
+    cut = in.get() != '\n';
   {
     std::ofstream out(*t.file, std::ios::binary | std::ios::app);
-    out << Lines(t.pending);
+    out << (cut ? "\n" : "") << Lines(t.pending);
     out.flush();
     if (!out)
       return;
