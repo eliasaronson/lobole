@@ -2193,9 +2193,18 @@ struct AppState {
   // pick pipeline sets these, DrawViewportOccurrenceMenu opens the popup.
   struct OccurrenceMenuRequest {
     uint64_t occurrenceId = 0;
-    bool open = false; // opens on the next draw, then clears
+    bool open = false;  // opens on the next draw, then clears
+    SelectionItem item; // what was under the pointer, with its click
   };
   OccurrenceMenuRequest occurrenceMenu;
+  // The same on a part tab, for a face, an edge or a body
+  // (ui::DrawViewportElementMenu).
+  struct ElementMenuRequest {
+    bool open = false;
+    SelectionItem item;
+  };
+  ElementMenuRequest elementMenu;
+  std::string askWhy; // why the open menu's Ask about this is greyed; "" = not
   MateToolState mateTool;
   GizmoDrag gizmoDrag;
 
@@ -3317,6 +3326,13 @@ struct AppState {
   // settings.terminalPanel; the state is created the first time it draws, so
   // an app that never opens it never allocates a terminal.
   std::shared_ptr<TerminalState> terminal;
+  // Over 0 while a remote client's ui_action drives the GUI, and for the few
+  // frames after it in which its input can still take effect: nothing types
+  // into the terminal then, or starts a session from a widget
+  // (docs/ui/terminal.md#security). Set by RemoteServer alone.
+  int remoteInputFrames = 0;
+  // Set when that refused something, for the action to answer with.
+  bool terminalRefusedRemote = false;
   // This window's remote port (0 = the app was started without --remote), and
   // a way to open one on demand — a Claude Code launched from the terminal is
   // useless if the app it is inside cannot be reached. Installed by main.cpp,

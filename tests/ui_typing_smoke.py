@@ -190,6 +190,59 @@ def terminal_is_out_of_reach(d):
     d.call("item_click", ref=HEIGHT)
     d.call("key_chars", text="1")
     d.call("key_press", chord="Escape")
+    ask_is_out_of_reach(d, grid)
+
+
+ASK = "//$FOCUSED/###ask_about"
+
+
+def ask_is_out_of_reach(d, grid):
+    """Ask about this types what was clicked into the terminal: for a person,
+    never for a script (docs/ui/terminal.md#security). Every way a script has
+    to a menu entry or to the panel's own buttons is tried and refused."""
+    why = "no RPC types into it"
+    # From above, on the middle of the box: its top, clear of every edge.
+    box = d.call("get_state")["bodies"][0]
+    mid = [(lo + hi) / 2 for lo, hi in zip(box["bbox_min"], box["bbox_max"])]
+    d.call("set_camera", target=mid, up=[0, 1, 0],
+           eye=[mid[0], mid[1], mid[2] + 20])
+
+    def menu():
+        d.call("viewport_click", x=0.5, y=0.5, button=1)
+        items = d.call("ui_items", ref="//$FOCUSED")["items"]
+        entry = next((i for i in items if "###ask_about" in i["label"]), None)
+        expect(entry is not None, f"the menu offers it: {items}")
+        expect(not entry["disabled"], f"and it is not greyed: {entry}")
+        return entry
+
+    # The click itself is reported: that much is a script's to read.
+    entry = menu()
+    clicked = d.call("get_state")["selection_items"][0]["clicked"]
+    expect(len(clicked["at_mm"]) == 3 and clicked["normal"] == [0, 0, 1],
+           f"where it was clicked: {clicked}")
+    refused(d, "item_click", why, ref=ASK)
+    menu()
+    refused(d, "item_click", why, id=entry["id"])
+    menu()
+    refused(d, "item_double_click", why, ref=ASK)
+    # By keyboard: a scripted Enter does not choose an entry of this menu, so
+    # the menu it would have closed is still up. Were it to choose one, the
+    # write would refuse it as it does the clicks above.
+    menu()
+    for chord in ("Down", "Enter", "Space"):
+        d.call("key_press", chord=chord)
+    items = d.call("ui_items", ref="//$FOCUSED")["items"]
+    expect(any("###ask_about" in i["label"] for i in items),
+           "Enter and Space chose nothing: the menu is still up")
+    # As one transaction.
+    menu()
+    refused(d, "batch", "item_click",
+            calls=[{"method": "item_click", "params": {"ref": ASK}}])
+    d.call("key_press", chord="Escape")
+    # The panel's own ways to write to a session or start one.
+    refused(d, "item_click", why, ref="//###TerminalPanel/###term_claude")
+    refused(d, "item_click", why, ref="//###TerminalPanel/###term_newtab")
+    refused(d, "item_click", why, id=grid, button=2)  # middle-click pastes
 
 
 def main():

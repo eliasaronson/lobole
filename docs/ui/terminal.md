@@ -120,6 +120,37 @@ layout never re-runs the DockBuilder branches.
   rather than closing the panel, since the preference is what opens and
   closes the panel.
 
+## Ask about this
+
+A right click in the viewport on a face, an edge or a body of a part, or on a
+placed part in an assembly, offers **Ask about this** (`###ask_about`,
+`src/ui/AskReference.{h,cpp}`). It types one line into the active session and
+does not submit it: the person writes the question after it and presses Enter.
+
+```
+About the top face of part 'Bracket', 60 x 40 mm: part 1, feature_id 2, element '2/cap1', clicked at 50, 8, 10 mm, normal 0, 0, 1. make this thicker
+```
+
+The line says what a person would call the thing, with a size (a flat face's
+extent, a hole's or a round face's diameter, an edge's length, a body's box),
+then the ids and the element name an RPC takes, the point and the normal. A
+placed part is named with its occurrence, the path inside a sub-assembly and
+its part, and its point is given in the assembly's frame and in the part's
+([where it was clicked](selection.md#where-it-was-clicked)). Lengths are
+always millimetres, as in every RPC, whatever units the project shows.
+
+- **The panel is off:** the entry reads "Ask about this (opens the terminal)",
+  and choosing it turns the preference on, starts a shell and puts the line at
+  its prompt. **The session has ended:** "(starts a shell)", and it does.
+- **A shell is in front:** the line is typed there too, and the entry's
+  tooltip says that a shell cannot answer it. The Claude Code button clears an
+  unsent line first (Ctrl+U), because the newline after its command would
+  submit it.
+- **The geometry changed** between the click and the choice: the entry is
+  greyed with that reason.
+
+Not offered on drawing, job and simulation tabs.
+
 ## Selection and the clipboard
 
 Drag to select; double-click selects a word, where `. / - _ ~` count as word
@@ -154,8 +185,27 @@ the user's clipboard back over its stdin.
 
 A terminal runs arbitrary commands as the user, as their own terminal does;
 it adds convenience, not privilege. It is not a remote-controllable surface:
-no RPC runs a command, and nothing in `ui_action` types into it: `key_chars`
-and `key_press` refuse while the pointer is over it.
+no RPC runs a command, and nothing in `ui_action` types into it.
+
+- `key_chars` and `key_press` refuse while the pointer is over it.
+- What a **widget** writes to a session, or starts one with (Ask about this,
+  Claude Code, a middle-click paste, a new tab, New shell), asks
+  `RefusedToScript` first. `RemoteServer` keeps `AppState::remoteInputFrames`
+  over 0 while a `ui_action` runs and for the few frames after it in which its
+  input can still act, and the action that was refused is answered with an
+  error. The check stands at the write rather than on a widget's name, so a
+  click by id, a key on a highlighted entry and a menu path all meet it.
+- `set_settings {terminal_panel}` turns the panel on, which starts a shell in
+  the project's directory. It types nothing into it.
+
+**Names are untrusted text**, since a project can come from someone else. In
+the line Ask about this types, a name keeps letters, digits, spaces and
+`-_.,:+/%`, 40 characters at most (`PlainName`): line breaks, escape
+sequences, invisible and direction characters, and everything a shell or an
+agent's prompt acts on are dropped. An element name is written in single
+quotes, and only when it is made of the
+[naming grammar](../modeling/toponaming.md#naming-grammar)'s characters.
+`TypeIntoTerminal` drops control characters once more, whoever calls it.
 
 ## Tests
 
@@ -171,6 +221,10 @@ and `key_press` refuse while the pointer is over it.
   pastes the selection; tabs run and drain in the background (the test proves
   the tab really is in the background); `Ctrl+Shift+T` opens a tab; reopens
   after being turned off.
+- Ask about this: `tests/test_ask_reference.cpp` (the line for each kind, both
+  frames, hostile names, the refusal), the GUI suite's `ask/*` (from the right
+  click to the terminal, unsent, and with the panel off), and
+  `tests/ui_typing_smoke.py`, which tries every remote way to it.
 
 ## Not built
 

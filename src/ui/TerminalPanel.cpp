@@ -10,6 +10,7 @@
 #include "common/PtySession.h"
 #include "common/RuntimePaths.h"
 #include "common/TerminalScreen.h"
+#include "ui/SettingsWindow.h" // MarkSettingsChanged
 #include "ui/Theme.h"
 
 #include "imgui.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -111,6 +113,13 @@ struct Session {
   int selAnchorCol = 0, selHeadCol = 0;
   bool selecting = false; // a drag is in progress
   bool hasSelection = false;
+
+  // Ask about this: a line waiting for the shell to have printed its prompt,
+  // and whether one was typed that nobody has submitted yet.
+  std::string pendingLine;
+  std::chrono::steady_clock::time_point started;
+  bool sawOutput = false;
+  bool unsentLine = false;
 };
 
 // The panel: a list of sessions and which one is on top. Lives behind a
@@ -143,6 +152,35 @@ TerminalState& Ensure(AppState& state) {
   if (!state.terminal)
     state.terminal = std::make_shared<TerminalState>();
   return *state.terminal;
+}
+
+// True, noted for the action to answer with, while a remote client's
+// ui_action drives the GUI. Asked at the write, not of a widget's name, so it
+// holds whichever action, menu or key led here.
+bool RefusedToScript(AppState& state) {
+  if (state.remoteInputFrames <= 0)
+    return false;
+  state.terminalRefusedRemote = true;
+  LOG_WARN("Terminal: refused, a remote client is driving the interface");
+  return true;
+}
+
+// A shell that prints nothing at all gets its line after this long; what it
+// is sent before its prompt is read as typed ahead.
+constexpr std::chrono::seconds kSilentShell{2};
+
+void FlushPendingLine(Session& t) {
+  if (t.pendingLine.empty() || !t.pty.Running() || t.screen == nullptr)
+    return;
+  if (!t.sawOutput &&
+      std::chrono::steady_clock::now() - t.started < kSilentShell)
+    return;
+  t.screen->SendPaste(t.pendingLine); // bracketed, if the program asked
+  t.pendingLine.clear();
+  const std::string bytes = t.screen->TakeOutput();
+  t.pty.Write(bytes.data(), bytes.size());
+  t.unsentLine = true;
+  t.scrollBack = 0;
 }
 
 // The session on top, or null when every tab has been closed. Callers that
@@ -186,6 +224,10 @@ void StartSession(AppState& state, Session& t,
   t.startError.clear();
   t.exitStatus = -1;
   t.scrollBack = 0;
+  t.pendingLine.clear();
+  t.sawOutput = false;
+  t.unsentLine = false;
+  t.started = std::chrono::steady_clock::now();
 
   term::PtySession::Options opts = base;
   opts.rows = t.rows;
@@ -293,6 +335,7 @@ void PumpSession(Session& t) {
   const std::string out = t.pty.Poll();
   if (!out.empty()) {
     t.screen->Write(out.data(), out.size());
+    t.sawOutput = true;
     t.scrollBack = 0; // new output snaps back to live, as a terminal does
     // Output is exactly when what-is-in-front can have changed, so the /proc
     // read happens then rather than every frame.
@@ -308,6 +351,7 @@ void PumpSession(Session& t) {
   const std::string reply = t.screen->TakeOutput();
   if (!reply.empty())
     t.pty.Write(reply.data(), reply.size());
+  FlushPendingLine(t);
   if (!t.pty.Running() && t.exitStatus < 0)
     t.exitStatus = t.pty.ExitStatus();
 }
@@ -432,6 +476,8 @@ TabRequest HandleInput(Session& t) {
   const std::string keys = screen.TakeOutput();
   if (!keys.empty())
     t.pty.Write(keys.data(), keys.size());
+  if (keys.find_first_of("\r\n\x03\x15") != std::string::npos)
+    t.unsentLine = false; // submitted, or thrown away
 
   // Nothing else gets these keys this frame: not a focused text field
   // elsewhere, not the menu's global shortcuts. The app-side gate
@@ -592,6 +638,51 @@ bool TerminalCapturesKeys(const AppState& state) {
     return false;
   return ImGui::IsMouseHoveringRect(
       w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y), false);
+}
+
+bool TypeIntoTerminal(AppState& state, const std::string& line) {
+  if (RefusedToScript(state))
+    return false;
+  std::string text;
+  for (const char c : line)
+    if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F)
+      text += c;
+  if (text.empty())
+    return false;
+  if (!state.settings.terminalPanel) {
+    state.settings.terminalPanel = true;
+    MarkSettingsChanged(state);
+  }
+  TerminalState& panel = Ensure(state);
+  if (panel.sessions.empty())
+    NewSession(state, panel);
+  Session& s = *Active(panel);
+  if (!s.pty.Running())
+    StartShell(state, s);
+  state.focusPanel = "Terminal"; // it may be a tab behind another panel
+  state.focusPanelFrames = 60;
+  if (!s.pty.Running())
+    return false; // the panel says why
+  s.pendingLine += text;
+  FlushPendingLine(s);
+  return true;
+}
+
+TerminalAsk TerminalAskOf(const AppState& state) {
+  const std::string what = "Types what you clicked into the terminal. Write "
+                           "your question after it and press Enter.";
+  if (!state.settings.terminalPanel)
+    return {" (opens the terminal)",
+            what + "\nThe terminal panel is off: this turns it on. Start an "
+                   "agent in it, such as with its Claude Code button."};
+  const Session* s = state.terminal ? Active(*state.terminal) : nullptr;
+  if (s != nullptr && !s->pty.Running())
+    return {" (starts a shell)", what};
+  if (s == nullptr || s->foreground.empty() || s->foreground == s->label)
+    return {"", what + "\nA shell is in front now, which cannot answer: "
+                       "start an agent first, such as with the Claude Code "
+                       "button."};
+  return {"", what};
 }
 
 // The test hooks act on the VISIBLE session, which is what a test that says
@@ -771,7 +862,7 @@ void DrawTerminalPanel(AppState& state) {
   // The tab already names the process in front, so the header does not: two
   // labels saying `bash` a row apart is noise, and the one on the tab is the
   // one that stays true when you switch away.
-  if (ImGui::SmallButton("+###term_newtab"))
+  if (ImGui::SmallButton("+###term_newtab") && !RefusedToScript(state))
     request = TabRequest::New;
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Another shell in this project (Ctrl+Shift+T). "
@@ -779,9 +870,14 @@ void DrawTerminalPanel(AppState& state) {
   ImGui::SameLine();
 
   if (t.pty.Running()) {
-    if (ImGui::SmallButton("Claude Code###term_claude")) {
-      const std::string cmd = ClaudeCommand(state) + "\n";
+    if (ImGui::SmallButton("Claude Code###term_claude") &&
+        !RefusedToScript(state)) {
+      // Ctrl+U first when a reference still stands on the line, which this
+      // command's newline would submit.
+      const std::string cmd =
+          (t.unsentLine ? "\x15" : "") + ClaudeCommand(state) + "\n";
       t.pty.Write(cmd.data(), cmd.size());
+      t.unsentLine = false;
     }
     if (ImGui::IsItemHovered()) {
       const int port = state.remotePort;
@@ -805,7 +901,7 @@ void DrawTerminalPanel(AppState& state) {
     // The status code, which the tab has no room for.
     ImGui::TextDisabled("exited (%d)", t.exitStatus);
     ImGui::SameLine();
-    if (ImGui::SmallButton("New shell###term_shell"))
+    if (ImGui::SmallButton("New shell###term_shell") && !RefusedToScript(state))
       StartShell(state, t);
     if (!t.startError.empty())
       ImGui::TextWrapped("Could not start: %s", t.startError.c_str());
@@ -901,7 +997,8 @@ void DrawTerminalPanel(AppState& state) {
   // that CLEARS the selection — so reading the selection afterwards would
   // find it already gone and paste the system clipboard over the thing the
   // user middle-clicked to paste.
-  if (gridHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+  if (gridHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
+      !RefusedToScript(state)) {
     std::string text = SelectionText(t);
     if (text.empty()) {
       const char* clip = ImGui::GetClipboardText();

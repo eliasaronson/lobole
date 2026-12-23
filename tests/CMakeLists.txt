@@ -26,6 +26,7 @@ add_executable(designer_tests
     # Each case starts with the route run store empty, as under ctest.
     CaseStart.cpp
     test_actions.cpp
+    test_ask_reference.cpp
     test_conventions.cpp
     test_scripted_focus.cpp
     test_frame_pacer.cpp

@@ -3,6 +3,8 @@
 
 #include "ui/OccurrencePanel.h"
 
+#include "ui/AskReference.h"
+
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
@@ -2230,6 +2232,9 @@ void DrawViewportOccurrenceMenu(AppState& state) {
   ImGui::TextDisabled(
       "%s", OccurrenceLabel(state, *state.assembly, req.occurrenceId).c_str());
   ImGui::Separator();
+  // The row menu has no such entry: a row says nothing about where.
+  if (DrawAskMenuItem(state, req.item))
+    req.open = true;
   const OccurrenceMenuChoice choice =
       DrawOccurrenceMenu(state, req.occurrenceId);
   ImGui::EndPopup();

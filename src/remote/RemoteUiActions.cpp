@@ -143,6 +143,9 @@ json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates) {
 
 #ifdef HAVE_TEST_ENGINE
 static ImGuiTest* s_UiActionTest = nullptr;
+// How long after a ui_action its input still counts as a script's: the engine
+// lets go of the mouse and the keys over the frames that follow.
+constexpr int kRemoteInputFrames = 4;
 #endif
 // TestFunc of the reusable "remote action" test: runs whatever UI action is
 // currently queued. Runs inside the test engine's coroutine, so it can span
@@ -150,7 +153,15 @@ static ImGuiTest* s_UiActionTest = nullptr;
 #ifdef HAVE_TEST_ENGINE
 void RemoteServerRunUiAction(ImGuiTestContext* ctx) {
   if (g_RemoteServerInstance && g_RemoteServerInstance->m_uiAction) {
+    ui::AppState* state = g_RemoteServerInstance->m_state;
+    if (state != nullptr) {
+      state->remoteInputFrames = kRemoteInputFrames;
+      state->terminalRefusedRemote = false;
+    }
     g_RemoteServerInstance->m_uiAction(ctx);
+    if (state != nullptr && state->terminalRefusedRemote)
+      IM_ERRORF_NOHDR("%s", "the terminal panel is the person's: no RPC types "
+                            "into it or starts a session in it");
   }
 }
 #endif
@@ -896,6 +907,8 @@ bool RemoteServer::QueueUiAction(const Request& request) {
   // What every action answers unless it fills its own struct: no keys.
   m_uiActionResult = remote::Answer(remote::Done{});
   m_uiActionInFlight = true;
+  if (m_state != nullptr)
+    m_state->remoteInputFrames = kRemoteInputFrames;
 #ifdef HAVE_TEST_ENGINE
   ImGuiTestEngine_QueueTest(m_engine, s_UiActionTest);
 #endif
@@ -1564,6 +1577,10 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
 
   // Finish an in-flight UI action once the engine is done with it
 #ifdef HAVE_TEST_ENGINE
+  if (m_uiActionInFlight)
+    state.remoteInputFrames = kRemoteInputFrames;
+  else if (state.remoteInputFrames > 0)
+    state.remoteInputFrames--;
   if (m_uiActionInFlight && ImGuiTestEngine_IsTestQueueEmpty(m_engine)) {
     m_uiActionInFlight = false;
     m_uiAction = nullptr;

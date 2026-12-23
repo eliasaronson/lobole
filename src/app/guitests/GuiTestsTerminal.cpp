@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "app/guitests/GuiTestsCommon.h"
+#include "ui/AskReference.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/SelectionPipeline.h"
+#include "ui/ViewActions.h"
 
 // Terminal GUI tests, carved out of the single 8,036-line RegisterGuiTests.
 //
@@ -32,6 +37,66 @@ bool WaitForOutput(ImGuiTestContext* ctx, const char* needle, int first = 0,
   const std::string what = std::string("'") + needle + "' on the terminal";
   return WaitFor(ctx, what.c_str(),
                  [&] { return ScreenShows(needle, first, last); });
+}
+
+// The active screen as one string, the rows run together: a line longer than
+// the panel is wide wraps wherever it happens to.
+std::string ScreenText() {
+  std::string out;
+  if (const term::Screen* screen = ui::TerminalScreenOf(*s_App))
+    for (int r = 0; r < screen->Rows(); r++) {
+      std::string row = screen->Line(r);
+      row.resize(std::max<size_t>(row.size(), screen->Cols()), ' ');
+      out += row;
+    }
+  return out;
+}
+
+// Reads one line and says so, which is how a test tells that the line was
+// submitted.
+void ReadOneLine() {
+  ui::StartTerminalCommand(
+      *s_App, "/bin/sh",
+      {"-c", "printf 'ready '; read line; printf 'SUBMITTED'; sleep 30"});
+}
+
+// A 60 x 40 x 10 plate named `name`, seen from above, in front.
+void PlateFromAbove(ImGuiTestContext* ctx, const char* name) {
+  AddFixtureBox(ctx);
+  auto* box = dynamic_cast<BoxFeature*>(Doc()->GetFeature(0));
+  IM_CHECK_SILENT(box != nullptr);
+  const nlohmann::json before = DocumentIO::FeatureToJson(*box);
+  box->position = glm::vec3(0.0f);
+  box->width = 60.0;
+  box->height = 40.0;
+  box->depth = 10.0;
+  s_App->commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                               0, before, DocumentIO::FeatureToJson(*box)),
+                           *Doc());
+  s_App->parts[static_cast<size_t>(s_App->activePart)].name = name;
+  ctx->Yield(2);
+}
+
+void LookDown(ImGuiTestContext* ctx) {
+  glm::vec3 lo, hi;
+  IM_CHECK_SILENT(ui::VisibleSceneBounds(*s_App, lo, hi));
+  const glm::vec3 mid = (lo + hi) * 0.5f;
+  s_App->camera->StopAnimation();
+  s_App->camera->SetUp(glm::vec3(0, 1, 0));
+  s_App->camera->SetTarget(mid);
+  s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 250.0f));
+  ctx->Yield(3);
+}
+
+// Right-clicks the model at `at` and chooses Ask about this.
+void AskAt(ImGuiTestContext* ctx, const glm::vec3& at) {
+  ctx->MouseMoveToPos(WorldToWindow(at));
+  ctx->Yield(2);
+  ctx->MouseClick(ImGuiMouseButton_Right);
+  ctx->Yield(2);
+  IM_CHECK_SILENT(ctx->UiContext->OpenPopupStack.Size > 0);
+  ctx->ItemClick("//$FOCUSED/###ask_about");
+  ctx->Yield(2);
 }
 } // namespace
 #endif
@@ -482,6 +547,173 @@ void RegisterTerminalGuiTests(ImGuiTestEngine* engine) {
 
     s_App->settings.terminalPanel = had;
     ctx->Yield(4);
+  };
+
+  // Ask about this (docs/ui/terminal.md#ask-about-this): right-click a face,
+  // and the line naming it and the point is on the terminal, not submitted.
+  t = IM_REGISTER_TEST(engine, "ask", "a_face_is_typed_and_not_sent");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    PlateFromAbove(ctx, "Bracket");
+    s_App->settings.terminalPanel = true;
+    ctx->Yield(6);
+    ReadOneLine();
+    IM_CHECK(WaitForOutput(ctx, "ready"));
+    LookDown(ctx);
+    AskAt(ctx, glm::vec3(50.0f, 8.0f, 10.0f));
+
+    // The click is on the selection too, for an agent that asks for it.
+    IM_CHECK_EQ(s_App->selection.items.size(), (size_t)1);
+    const auto spot = ui::ClickSpotOf(*s_App, s_App->selection.items[0]);
+    IM_CHECK(spot.has_value());
+    IM_CHECK(glm::length(spot->at - glm::dvec3(50.0, 8.0, 10.0)) < 0.5);
+    IM_CHECK(glm::length(*spot->normal - glm::dvec3(0, 0, 1)) < 1e-9);
+
+    const std::string line =
+        ui::AskReference(*s_App, s_App->selection.items[0], nullptr);
+    IM_CHECK(line.starts_with("About the top face of part 'Bracket', 60 x 40"));
+    IM_CHECK(WaitFor(ctx, "the line on the terminal", [&] {
+      return ScreenText().find(line) != std::string::npos;
+    }));
+    // The person's own Enter sends it. Until then the program has no line:
+    // had one been sent, its answer would stand before this question.
+    ImGuiWindow* win = ctx->WindowInfo("//Terminal###TerminalPanel").Window;
+    IM_CHECK_SILENT(win != nullptr);
+    ctx->MouseMoveToPos(ImVec2(win->Pos.x + win->Size.x * 0.5f,
+                               win->Pos.y + win->Size.y * 0.6f));
+    ctx->Yield(2);
+    ctx->KeyChars("make this thicker");
+    IM_CHECK(WaitFor(ctx, "the question after the line", [&] {
+      return ScreenText().find(line + "make this thicker") != std::string::npos;
+    }));
+    IM_CHECK(ScreenText().find("SUBMITTED") == std::string::npos);
+    ctx->KeyPress(ImGuiKey_Enter);
+    IM_CHECK(WaitFor(ctx, "the person's Enter taken", [&] {
+      return ScreenText().find("SUBMITTED") != std::string::npos;
+    }));
+
+    s_App->settings.terminalPanel = false;
+    ctx->Yield(3);
+  };
+
+  // A left click leaves its point, an edit takes it away, and a click on the
+  // list has none.
+  t = IM_REGISTER_TEST(engine, "ask", "a_click_leaves_its_point_until_an_edit");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    PlateFromAbove(ctx, "Bracket");
+    LookDown(ctx);
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(10.0f, 30.0f, 10.0f)));
+    ctx->Yield(2);
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->selection.items.size(), (size_t)1);
+    const ui::SelectionItem item = s_App->selection.items[0];
+    IM_CHECK(item.kind == ui::SelectionItem::Kind::Face);
+    const auto spot = ui::ClickSpotOf(*s_App, item);
+    IM_CHECK(spot.has_value());
+    IM_CHECK(glm::length(spot->at - glm::dvec3(10.0, 30.0, 10.0)) < 0.5);
+
+    auto* box = dynamic_cast<BoxFeature*>(Doc()->GetFeature(0));
+    const nlohmann::json before = DocumentIO::FeatureToJson(*box);
+    box->width = 80.0;
+    s_App->commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                                 0, before, DocumentIO::FeatureToJson(*box)),
+                             *Doc());
+    // At once, not a frame later: a script asks in the same tick.
+    IM_CHECK(!ui::ClickSpotOf(*s_App, item).has_value());
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->selection.items.size(), (size_t)1); // still selected
+    IM_CHECK(!ui::ClickSpotOf(*s_App, s_App->selection.items[0]).has_value());
+  };
+
+  // A placed part inside a unit, with the view exploded: the point is where
+  // the part is, in the assembly's frame and in its own, not where it is
+  // drawn. Its name is hostile, and the panel is off.
+  t = IM_REGISTER_TEST(engine, "ask",
+                       "a_nested_part_with_a_hostile_name_opens_the_panel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const char* evil = "x\r\ntouch y\r\x1b[201~\r$(id)";
+    PlateFromAbove(ctx, evil);
+    const uint64_t part = s_App->parts[0].id;
+    const size_t unitTab = ui::AddAssembly(*s_App, evil);
+    ui::SetActivePart(*s_App, unitTab);
+    Occurrence leaf;
+    leaf.partId = part;
+    leaf.name = evil;
+    leaf.fixed = true;
+    leaf.position = glm::vec3(0.0f, 100.0f, 0.0f);
+    const uint64_t leafId = s_App->assembly->AddOccurrence(leaf);
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, evil));
+    Occurrence unit;
+    unit.partId = s_App->parts[unitTab].id;
+    unit.refKind = OccurrenceRef::Assembly;
+    unit.name = evil;
+    unit.fixed = true;
+    unit.position = glm::vec3(300.0f, 0.0f, 0.0f);
+    s_App->assembly->AddOccurrence(unit);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    LookDown(ctx);
+
+    IM_CHECK(!s_App->settings.terminalPanel);
+    AskAt(ctx, glm::vec3(350.0f, 108.0f, 10.0f));
+    const ui::SelectionItem* item =
+        s_App->selection.First(ui::SelectionItem::Kind::Occurrence);
+    IM_CHECK_SILENT(item != nullptr);
+    const auto spot = ui::ClickSpotOf(*s_App, *item);
+    IM_CHECK(spot.has_value());
+    IM_CHECK(spot->path == std::vector<uint64_t>{leafId});
+    IM_CHECK(glm::length(spot->at - glm::dvec3(350.0, 108.0, 10.0)) < 0.5);
+    IM_CHECK(glm::length(spot->atInPart - glm::dvec3(50.0, 8.0, 10.0)) < 0.5);
+
+    // The panel came on with a shell, and the line is at its prompt: all of
+    // it on one line, since nothing in the names could submit a part of it.
+    IM_CHECK(s_App->settings.terminalPanel);
+    const std::string line = ui::AskReference(*s_App, *item, nullptr);
+    IM_CHECK(line.find("'x touch y 201 id'") != std::string::npos);
+    for (const char c : line)
+      IM_CHECK_SILENT(static_cast<unsigned char>(c) >= 0x20);
+    IM_CHECK(WaitFor(ctx, "the line at the shell's prompt", [&] {
+      return ScreenText().find("About placed part 'x touch y 201 id'") !=
+             std::string::npos;
+    }));
+
+    s_App->settings.terminalPanel = false;
+    ctx->Yield(3);
+  };
+
+  // Where nothing types: the gate the remote server closes. The same clicks
+  // as above, so what they do without it is known.
+  t = IM_REGISTER_TEST(engine, "ask", "a_script_is_refused_at_the_write");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    PlateFromAbove(ctx, "Bracket");
+    s_App->settings.terminalPanel = true;
+    ctx->Yield(6);
+    ReadOneLine();
+    IM_CHECK(WaitForOutput(ctx, "ready"));
+    LookDown(ctx);
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(50.0f, 8.0f, 10.0f)));
+    ctx->Yield(2);
+    ctx->MouseClick(ImGuiMouseButton_Right);
+    ctx->Yield(2);
+    s_App->terminalRefusedRemote = false;
+    s_App->remoteInputFrames = 100000; // counted down a frame at a time
+    ctx->ItemClick("//$FOCUSED/###ask_about");
+    ctx->Yield(2);
+    IM_CHECK(s_App->terminalRefusedRemote);
+    s_App->terminalRefusedRemote = false;
+    ctx->ItemClick("//Terminal###TerminalPanel/###term_claude");
+    ctx->Yield(2);
+    IM_CHECK(s_App->terminalRefusedRemote);
+    const int sessions = ui::TerminalSessionCount(*s_App);
+    ctx->ItemClick("//Terminal###TerminalPanel/###term_newtab");
+    ctx->Yield(2);
+    IM_CHECK_EQ(ui::TerminalSessionCount(*s_App), sessions);
+    IM_CHECK(ScreenText().find("About") == std::string::npos);
+    IM_CHECK(ScreenText().find("claude") == std::string::npos);
+    s_App->remoteInputFrames = 0;
+    s_App->terminalRefusedRemote = false;
+    s_App->settings.terminalPanel = false;
+    ctx->Yield(3);
   };
 #endif
 

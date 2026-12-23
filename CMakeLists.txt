@@ -1165,6 +1165,7 @@ set(app_sources
     src/ui/CamSetupSheet.cpp
     src/ui/PerfHud.cpp
     src/ui/TerminalPanel.cpp
+    src/ui/AskReference.cpp
     src/ui/SketchToolbar.cpp
     src/ui/BearingTool.cpp
     src/ui/JointTool.cpp

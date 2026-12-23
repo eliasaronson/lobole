@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/UI.h"
+#include "ui/AskReference.h"
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutTool.h"
 #include "ui/DesignSweepPanel.h"
@@ -1088,6 +1089,7 @@ void DrawUI(AppState& state) {
 
   HandleViewportInput(state);
   DrawViewportOccurrenceMenu(state); // what a right click there asked for
+  DrawViewportElementMenu(state);    // the same on a part tab
   // Renderer highlights are a projection of the Selection (U1b): one sync
   // point after input may have changed the set.
   SyncSelectionHighlights(state);

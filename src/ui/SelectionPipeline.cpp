@@ -4,6 +4,7 @@
 #include "ui/SelectionPipeline.h"
 
 #include "ui/AlignTool.h"
+#include "ui/AskReference.h" // ElementMenuOffered
 #include "ui/AssemblyActions.h"
 #include "ui/AttachTool.h" // the seat faces it lights
 #include "ui/FitTool.h"
@@ -828,6 +829,52 @@ std::optional<ClickSpot> ClickSpotOf(AppState& state,
   return std::nullopt;
 }
 
+namespace {
+// The menu for the top candidate -- or, on a part, for the one here that is
+// already selected: a body reached by clicking twice is what a right click
+// on it means. It joins the selection as a row's right click does
+// (docs/ui/selection.md#lists-one-gesture-one-delete), and an item already
+// there keeps its place and takes this click.
+void OpenViewportMenu(AppState& state,
+                      const std::vector<Candidate>& candidates) {
+  const Candidate* at = &candidates.front();
+  if (state.document)
+    for (const Candidate& c : candidates)
+      if (state.selection.Has(c.item)) {
+        at = &c;
+        break;
+      }
+  SelectionItem item = at->item;
+  const SelectionItem::Kind kind = item.kind;
+  const bool element = kind == SelectionItem::Kind::Face ||
+                       kind == SelectionItem::Kind::Edge ||
+                       kind == SelectionItem::Kind::Body;
+  if (state.assembly ? kind != SelectionItem::Kind::Occurrence
+                     : !state.document || !element || !ElementMenuOffered())
+    return;
+  item.click = ClickOf(state, *at);
+  auto& items = state.selection.items;
+  if (const auto had = std::find(items.begin(), items.end(), item);
+      had != items.end()) {
+    had->click = item.click;
+  } else if (state.document) {
+    state.selection.Replace(item);
+  } else if (item.innerPath.empty()) {
+    SelectOccurrence(state, item.id);
+    items.back().click = item.click;
+    state.selection.rangeAnchor[static_cast<int>(kind)] = item.id;
+  }
+  if (state.assembly) {
+    state.occurrenceMenu.occurrenceId = item.id;
+    state.occurrenceMenu.item = std::move(item);
+    state.occurrenceMenu.open = true;
+  } else {
+    state.elementMenu.item = std::move(item);
+    state.elementMenu.open = true;
+  }
+}
+} // namespace
+
 const char* ArmedPrompt(AppState& state) {
   const auto armed = ActiveArmedContext(state);
   return armed ? armed->prompt : nullptr;
@@ -1002,19 +1049,14 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     }
   }
 
-  // A right CLICK on an occurrence opens its menu; a right drag orbits
+  // A right CLICK opens the menu of what is under it; a right drag orbits
   // (HandleViewportInput), so only a release short of the drag threshold
-  // counts. The menu puts the occurrence in the selection when it is not
-  // already there, the row menu's rule. An armed tool keeps the button.
-  if (state.assembly && !armed && !candidates.empty() &&
+  // counts. An armed tool keeps the button.
+  if (!armed && !candidates.empty() &&
       ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
       io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] <
           io.MouseDragThreshold * io.MouseDragThreshold) {
-    const SelectionItem& top = candidates.front().item;
-    if (top.kind == SelectionItem::Kind::Occurrence) {
-      state.occurrenceMenu.occurrenceId = top.id;
-      state.occurrenceMenu.open = true;
-    }
+    OpenViewportMenu(state, candidates);
     return;
   }
 

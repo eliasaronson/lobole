@@ -183,10 +183,14 @@ gesture and the verb
   row becomes the selection. Menu verbs count what they act on
   (`DeleteLabel`: "Delete 3 features"; `RowActionLabel`: "Hide 3
   occurrences").
-- A right **click** on an occurrence in the viewport is the same gesture
-  (`HandleSelectionInput`, on an assembly tab with nothing armed): the top
-  candidate under the cursor takes `ListRowContext`'s rule and its menu
-  opens. Only a release short of ImGui's drag threshold counts — a right drag
+- A right **click** in the viewport is the same gesture
+  (`HandleSelectionInput`, with nothing armed): the top candidate under the
+  cursor takes `ListRowContext`'s rule and its menu opens. On an assembly tab
+  that is an occurrence, with its row's menu; on a part tab a face, an edge
+  or a body, whose menu holds
+  [Ask about this](terminal.md#ask-about-this) (in a build with the terminal;
+  without it a part tab has no such menu). On a part tab, whichever of the
+  things under the cursor is already selected is the one meant. Only a release short of ImGui's drag threshold counts — a right drag
   navigates (orbits, by default), and moves the camera only once past that
   threshold, so a click never nudges the view, whatever preset is chosen. Empty space opens nothing.
 - `DeleteSelection`: the one Delete, called by the Delete key (from the
@@ -211,7 +215,8 @@ A range delete that leaves a dependent broken (an extrude whose sketch went)
 does so, and the row turns red with the reason, as a single delete always has.
 Delete does not yet reach relations.
 
-GUI: `selection/survives_sibling_delete`,
+GUI: `ask/a_click_leaves_its_point_until_an_edit`,
+`selection/survives_sibling_delete`,
 `assembly/shift_click_selects_the_rows_between`,
 `assembly/a_mate_row_closes_and_deletes`,
 `cam/operations_select_like_a_list_and_delete_together`,

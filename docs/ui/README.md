@@ -125,8 +125,9 @@ that size. The window title is the project name, `*` when dirty.
   straight at the cut.
 - The right button navigates when dragged (when anything is bound to it)
   and is a click when it is not: on an
-  assembly tab a right click on a part opens its menu
-  ([selection](selection.md)).
+  assembly tab a right click on a part opens its menu, and on a part tab one
+  on a face, an edge or a body offers
+  [Ask about this](terminal.md#ask-about-this) ([selection](selection.md)).
 - **A named view is an orientation, not a place.** The menu, the view cube,
   `Shift+1`..`7` and the palette all turn the camera about its own pivot
   (`StandardView` in `Commands.cpp`), so a part modelled away from the origin
