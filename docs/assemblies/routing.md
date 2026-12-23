@@ -1651,6 +1651,32 @@ of the Routes section, which also cancels it.
   requests for its sheet wait (`tests/route_spans_smoke.py`,
   `tests/test_route_deferral.cpp`).
 
+### A problem as a file
+
+`export_route_problem {routes, path, margin_mm?}` writes what the solve of
+some routes reads to a folder, and `solve_route_problem {path}` solves them
+from the folder alone, in any instance: a run that comes out wrong on a large
+assembly can then be studied, timed or kept as a test without it. The answer
+is the assembly's own to the last bit, which `digest` (a hash of the run's
+samples and rows) shows at a glance.
+
+`problem.json` holds the routes with their sections and their stops as
+resolved, the region the solves may read, and the runs of the other routes
+that reach into it, before and after them in the solve's order;
+`problem.bin` holds the bodies whose boxes meet that region, as the
+triangles, edges and planes the solve asks (`collide::Raw`). `margin_mm`
+takes in the bodies within that of the routes' nodes too, for a search that
+looks further than a solve does. A solve that reads past the region is
+refused, never answered as if nothing were there. Written by another version
+of the problem's form, a folder is refused; it is an exchange with this
+build, not a document. The same struct in memory is `route::Problem`
+(`src/core/RouteProblem.h`), and `ui::RouteProblemRead` reads one off a
+document.
+
+It holds the standing pose: not a motion's poses, nor the panels an opening
+is cut in. `tools/route-problem-fixtures.py` writes the ones `tools/bench.py`
+times ([the workloads](../performance/README.md#the-workloads)).
+
 ## Errors
 
 A route whose node does not resolve (an occurrence gone, a frame deleted,
@@ -1722,7 +1748,9 @@ negative clearance, and an allowance with both or neither of `part` and
 `list_routes`, `route_report`, `list_route_types`, `add_route_type`,
 `set_route_wires`, `export_route_cut_list`, `route_clip_sites` and
 `clip_route` ([clip sites](#clip-sites)), `add_opening`, `set_opening`,
-`remove_opening` and `list_openings` ([openings](#openings))
+`remove_opening` and `list_openings` ([openings](#openings)),
+`export_route_problem` and `solve_route_problem`
+([a problem as a file](#a-problem-as-a-file))
 (`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
 sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
@@ -2105,6 +2133,11 @@ from a coarse study, its gap the clearance at the worst sample; a grommet
 makes the hole its `panel_hole_mm`, is seated at the crossing and rides to
 it when the hose moves, the route's fit row reading its bore; an edge
 trim adds its mm; every bad allowance refused by the loader and the rule.
+`tests/test_route_problem.cpp` (`[route_problem]`) and
+`tests/route_problem_smoke.py`: a problem written and read solves to the bits
+the assembly has, with a run kept clear of and one that yields; a solve past
+its region, a folder of something else and a damaged one are refused; an
+export cancelled writes nothing.
 `tests/test_route_sites.cpp` (`[route_sites]`): a hose 20 mm over a 1 m
 plate gets three seated supports at 250 and two at 400, the spans within
 the spacing, stood off by what the clip does not reach, refused nearer

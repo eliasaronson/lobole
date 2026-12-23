@@ -263,8 +263,9 @@ public:
   // For a Take on a worker, called on the main thread: the bodies not yet
   // meshed are copied into `copies` (shared by every Leaves of one job), and
   // Take meshes the copy (collide::WarmOnCopies): the same mesh, filed where
-  // Take would file it.
-  void MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies);
+  // Take would file it. `within`: only the bodies there, all the Takes ask.
+  void MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies,
+                    const Reach* within = nullptr);
 
 private:
   struct L {

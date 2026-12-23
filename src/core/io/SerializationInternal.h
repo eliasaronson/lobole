@@ -35,7 +35,8 @@ namespace drawing {
 struct ViewProjection; // core/drawing/ViewProjection.h
 }
 namespace route {
-struct Solved; // core/Route.h
+struct Solved;  // core/Route.h
+struct Section; // core/Route.h
 }
 namespace fem {
 struct Participant; // core/fem/FemStudy.h
@@ -365,6 +366,10 @@ nlohmann::json RouteSolutionToJson(const route::Solved& s, uint64_t key,
 std::shared_ptr<const route::Solved>
 RouteSolutionFromJson(const nlohmann::json& j, const std::string& what,
                       uint64_t* key, uint64_t* fieldKey);
+// A route's section as resolved, every number exact: a solution's and a
+// routing problem's (SerializeRouteProblem.cpp).
+nlohmann::json RouteSectionToJson(const route::Section& s);
+route::Section RouteSectionFromJson(const nlohmann::json& j);
 
 // A study's participant and refinement rows (SerializeStudies.cpp), which a
 // simulation's roles and mesh write the same way. FromJson refuses an unknown

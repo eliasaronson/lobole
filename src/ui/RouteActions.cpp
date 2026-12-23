@@ -451,16 +451,7 @@ int TestRouteHoldMs() {
 }
 
 void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
-  // A test's hold, which a cancel or SetTestRouteHold(0) ends: the job is
-  // then still running whenever the test looks, however fast this machine
-  // solves.
-  if (const int hold = TestRouteHoldMs(); hold > 0) {
-    const auto until =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(hold);
-    while (!bg.cancel.load() && g_testRouteHoldMs.load() > 0 &&
-           std::chrono::steady_clock::now() < until)
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  }
+  HoldForTest(bg.cancel);
   const size_t n = job.inputs.size();
   // Each clearance route's region (its blind run) and the bodies in it.
   parallel::For(n, [&](size_t i) {
@@ -819,6 +810,17 @@ bool LandsRouteSolves(const std::string& method) {
          method != "background_jobs" && method != "cancel_background_job";
 }
 
+// The job is then still running whenever the test looks, however fast this
+// machine solves.
+void HoldForTest(const std::atomic<bool>& cancel) {
+  const int hold = TestRouteHoldMs();
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(hold);
+  while (!cancel.load() && g_testRouteHoldMs.load() > 0 &&
+         std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
 void SetTestRouteHold(int ms) { g_testRouteHoldMs.store(std::max(0, ms)); }
 
 void LandRouteSolves(AppState& state) {
@@ -1001,16 +1003,17 @@ bool AnyRoutesPending(AppState& state) {
 
 bool ReadsRoutes(const std::string& method) {
   static const std::set<std::string> kMethods = {
-      "add_route",         "set_route",
-      "set_route_wires",   "remove_route",
-      "list_routes",       "route_report",
-      "insert_route_node", "export_route_cut_list",
-      "get_state",         "bom",
-      "export_bom",        "check_requirements",
-      "render_sheet",      "export_drawing",
-      "route_clip_sites",  "clip_route",
-      "add_opening",       "set_opening",
-      "remove_opening",    "list_openings"};
+      "add_route",           "set_route",
+      "set_route_wires",     "remove_route",
+      "list_routes",         "route_report",
+      "insert_route_node",   "export_route_cut_list",
+      "get_state",           "bom",
+      "export_bom",          "check_requirements",
+      "render_sheet",        "export_drawing",
+      "route_clip_sites",    "clip_route",
+      "add_opening",         "set_opening",
+      "remove_opening",      "list_openings",
+      "export_route_problem"};
   return kMethods.contains(method);
 }
 

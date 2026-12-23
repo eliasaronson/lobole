@@ -225,6 +225,42 @@ struct RouteCutList {
 };
 LOBOLE_RESULT(RouteCutList, path, rows)
 
+// --- a routing problem as a file --------------------------------------------
+
+// A route's run, as the assembly has it (export_route_problem) or as the
+// file alone solves (solve_route_problem). Two runs alike to the bit have
+// one `digest`.
+struct RouteProblemRun {
+  uint64_t id;
+  std::string name;
+  std::string kind;
+  std::optional<double> length_mm;
+  std::optional<double> min_radius_mm;
+  std::optional<std::vector<RouteCheck>> checks;
+  std::optional<std::string> digest;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(RouteProblemRun, id, name, kind, length_mm, min_radius_mm, checks,
+              digest, error)
+
+struct RouteProblemExport {
+  std::string path;
+  size_t bodies;
+  size_t other_routes;
+  std::vector<RouteProblemRun> routes;
+};
+LOBOLE_RESULT(RouteProblemExport, path, bodies, other_routes, routes)
+
+struct RouteProblemSolved {
+  std::string path;
+  size_t bodies;
+  size_t other_routes;
+  // of the solve alone, the file read
+  double solve_ms;
+  std::vector<RouteProblemRun> routes;
+};
+LOBOLE_RESULT(RouteProblemSolved, path, bodies, other_routes, solve_ms, routes)
+
 struct RouteRemoved {
   uint64_t removed;
 };

@@ -690,10 +690,12 @@ Leaves::WorldsIn(const std::vector<assembly::FlatInstance>& flat) const {
   return out;
 }
 
-void Leaves::MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies) {
+void Leaves::MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies,
+                          const Reach* within) {
   std::vector<const CADShape*> shapes;
   for (const L& l : m_leaves)
-    shapes.push_back(l.shape.get());
+    if (within == nullptr || within->Meets(l.leaf.box))
+      shapes.push_back(l.shape.get());
   collide::CopyUnmeshed(shapes, *copies);
   m_copies = copies;
 }

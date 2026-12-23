@@ -841,7 +841,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "cancelled, nothing is answered), `clip_route` (its sites; cancelled, "
      "no clip is placed), `route_edit` (the solve of an edit of a route -- "
      "add_route, set_route, insert_route_node, clip_route, the Routes "
-     "panel's -- made once it lands; cancelled, it is not made). Empty "
+     "panel's -- made once it lands; cancelled, it is not made), "
+     "`route_problem` (an export_route_problem or a solve_route_problem; "
+     "cancelled, nothing is written or answered). Empty "
      "when nothing is running. Not the CAM job document -- that is "
      "list_job_parts.",
      "", remote::ReadOnly | remote::BuildAware,

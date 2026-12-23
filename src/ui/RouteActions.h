@@ -10,6 +10,7 @@
 
 #include "core/Occurrence.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -143,6 +144,8 @@ RouteInputParts(AppState& state, const AssemblyDocument& asmDoc);
 // LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while
 // it runs.
 void SetTestRouteHold(int ms);
+// That hold, on a worker: until it is over, called off or `cancel` is set.
+void HoldForTest(const std::atomic<bool>& cancel);
 
 // ---- A route edit solved off the frame
 // (docs/assemblies/routing.md#route-edits-off-the-frame)

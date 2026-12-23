@@ -93,7 +93,9 @@ std::optional<double> OptDFrom(const json& j, const char* key) {
   return DFrom(j.at(key), key);
 }
 
-json SectionToJson(const route::Section& s) {
+} // namespace
+
+json RouteSectionToJson(const route::Section& s) {
   json wires = json::array();
   for (const route::ResolvedWire& w : s.wires)
     wires.push_back({{"name", w.name},
@@ -124,7 +126,7 @@ json SectionToJson(const route::Section& s) {
           {"sleeve_od_mm", D(s.sleeveOdMm)}};
 }
 
-route::Section SectionFromJson(const json& j) {
+route::Section RouteSectionFromJson(const json& j) {
   route::Section s;
   s.type = j.at("type").get<std::string>();
   s.odMm = DFrom(j.at("od_mm"), "od_mm");
@@ -157,6 +159,8 @@ route::Section SectionFromJson(const json& j) {
   s.sleeveOdMm = DFrom(j.at("sleeve_od_mm"), "sleeve_od_mm");
   return s;
 }
+
+namespace {
 
 std::vector<uint64_t> Ids(const json& j) {
   return j.get<std::vector<uint64_t>>();
@@ -256,7 +260,7 @@ json RouteSolutionToJson(const route::Solved& s, uint64_t key,
            {"reach_mm", D(s.reachMm)},
            {"bends", std::move(bends)},
            {"checks", std::move(checks)},
-           {"section", SectionToJson(s.section)},
+           {"section", RouteSectionToJson(s.section)},
            {"length_mode", s.lengthMode},
            {"segments", std::move(segments)},
            {"hermite_points", pts(s.hermitePoints)},
@@ -337,7 +341,7 @@ RouteSolutionFromJson(const json& j, const std::string& what, uint64_t* key,
     k.span = optSpanFrom(c);
     s->checks.push_back(std::move(k));
   }
-  s->section = SectionFromJson(j.at("section"));
+  s->section = RouteSectionFromJson(j.at("section"));
   s->lengthMode = j.at("length_mode").get<std::string>();
   for (const json& g : j.at("segments")) {
     route::Solved::Segment seg;

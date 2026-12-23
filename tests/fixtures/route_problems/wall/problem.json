@@ -1,0 +1,480 @@
+{
+ "bin_bytes": 912,
+ "bodies": [
+  {
+   "body": 0,
+   "box": [
+    196.9999999,
+    -900.0000001,
+    -900.0000001,
+    203.0000001,
+    900.0000001,
+    40.0000001
+   ],
+   "inner_path": [],
+   "mesh": 0,
+   "name": "Low",
+   "path": "Bodies",
+   "root": 2,
+   "world": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "body": 1,
+   "box": [
+    196.9999999,
+    -900.0000001,
+    79.9999999,
+    203.0000001,
+    900.0000001,
+    900.0000001
+   ],
+   "inner_path": [],
+   "mesh": 1,
+   "name": "High",
+   "path": "Bodies",
+   "root": 2,
+   "world": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "body": 2,
+   "box": [
+    196.9999999,
+    -900.0000001,
+    39.9999999,
+    203.0000001,
+    70.0000001,
+    80.0000001
+   ],
+   "inner_path": [],
+   "mesh": 2,
+   "name": "Left",
+   "path": "Bodies",
+   "root": 2,
+   "world": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "body": 3,
+   "box": [
+    196.9999999,
+    109.9999999,
+    39.9999999,
+    203.0000001,
+    900.0000001,
+    80.0000001
+   ],
+   "inner_path": [],
+   "mesh": 3,
+   "name": "Right",
+   "path": "Bodies",
+   "root": 2,
+   "world": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ ],
+ "format": 1,
+ "kind": "route-problem",
+ "meshes": [
+  {
+   "corners": {
+    "count": 36,
+    "offset": 96,
+    "type": "u16"
+   },
+   "deflection_mm": 4.061347559616143,
+   "faces": {
+    "count": 12,
+    "offset": 168,
+    "type": "u16"
+   },
+   "inner": {
+    "count": 12,
+    "offset": 192,
+    "type": "u16"
+   },
+   "open": false,
+   "plane_faces": {
+    "count": 6,
+    "offset": 216,
+    "type": "u16"
+   },
+   "points": {
+    "count": 24,
+    "offset": 0,
+    "type": "f32"
+   }
+  },
+  {
+   "corners": {
+    "count": 36,
+    "offset": 324,
+    "type": "u16"
+   },
+   "deflection_mm": 3.955975732989271,
+   "faces": {
+    "count": 12,
+    "offset": 396,
+    "type": "u16"
+   },
+   "inner": {
+    "count": 12,
+    "offset": 420,
+    "type": "u16"
+   },
+   "open": false,
+   "plane_faces": {
+    "count": 6,
+    "offset": 444,
+    "type": "u16"
+   },
+   "points": {
+    "count": 24,
+    "offset": 228,
+    "type": "f32"
+   }
+  },
+  {
+   "corners": {
+    "count": 36,
+    "offset": 552,
+    "type": "u16"
+   },
+   "deflection_mm": 1.941685865427258,
+   "faces": {
+    "count": 12,
+    "offset": 624,
+    "type": "u16"
+   },
+   "inner": {
+    "count": 12,
+    "offset": 648,
+    "type": "u16"
+   },
+   "open": false,
+   "plane_faces": {
+    "count": 6,
+    "offset": 672,
+    "type": "u16"
+   },
+   "points": {
+    "count": 24,
+    "offset": 456,
+    "type": "f32"
+   }
+  },
+  {
+   "corners": {
+    "count": 36,
+    "offset": 780,
+    "type": "u16"
+   },
+   "deflection_mm": 1.5820695307096968,
+   "faces": {
+    "count": 12,
+    "offset": 852,
+    "type": "u16"
+   },
+   "inner": {
+    "count": 12,
+    "offset": 876,
+    "type": "u16"
+   },
+   "open": false,
+   "plane_faces": {
+    "count": 6,
+    "offset": 900,
+    "type": "u16"
+   },
+   "points": {
+    "count": 24,
+    "offset": 684,
+    "type": "f32"
+   }
+  }
+ ],
+ "others": [],
+ "region": [
+  [
+   -120.0,
+   -120.0,
+   -120.0,
+   242.91666666666666,
+   120.0,
+   120.0
+  ],
+  [
+   2.916666666666657,
+   -120.0,
+   -120.0,
+   366.25,
+   120.0,
+   120.0
+  ],
+  [
+   126.25,
+   -120.0,
+   -120.0,
+   489.5833333333334,
+   120.0,
+   120.0
+  ],
+  [
+   249.58333333333343,
+   -120.0,
+   -120.0,
+   520.0,
+   120.0,
+   120.0
+  ],
+  [
+   -600.0,
+   -600.0,
+   -600.0,
+   1000.0,
+   600.0,
+   600.0
+  ]
+ ],
+ "routes": [
+  {
+   "nodes": [
+    {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "bore_mm": 10.0,
+     "frame": [
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      -1.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "id": 1,
+     "label": "node 1",
+     "on": {
+      "inner_path": [],
+      "mirrored": false,
+      "occurrence": 1,
+      "world": [
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "radius_mm": 0.0,
+     "stop": true,
+     "swivel_deg": 0.0,
+     "z": [
+      1.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "at": [
+      400.0,
+      0.0,
+      0.0
+     ],
+     "bore_mm": 10.0,
+     "frame": [
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      -1.0,
+      0.0,
+      0.0,
+      0.0,
+      400.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "id": 2,
+     "label": "node 2",
+     "on": {
+      "inner_path": [],
+      "mirrored": false,
+      "occurrence": 1,
+      "world": [
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "radius_mm": 0.0,
+     "stop": true,
+     "swivel_deg": 0.0,
+     "z": [
+      -1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "route": {
+    "clearance_mm": 5.0,
+    "id": 3,
+    "kind": "hose",
+    "name": "Through",
+    "nodes": [
+     {
+      "id": 1,
+      "stop": {
+       "anchor": {
+        "frame": 1
+       },
+       "occurrence": 1
+      }
+     },
+     {
+      "id": 2,
+      "stop": {
+       "anchor": {
+        "frame": 2
+       },
+       "occurrence": 1
+      }
+     }
+    ],
+    "occurrence": 4,
+    "part_id": 5,
+    "section": {
+     "min_bend_radius_mm": 30.0,
+     "od_mm": 10.0,
+     "wall_mm": 2.0
+    },
+    "type": "Route"
+   },
+   "section": {
+    "colour": "",
+    "fill": 0.75,
+    "former_radius_mm": 30.0,
+    "kg_per_m": null,
+    "material": "",
+    "min_bend_radius_mm": 30.0,
+    "min_bend_ratio": null,
+    "od_mm": 10.0,
+    "sleeve": "",
+    "sleeve_bend_ratio": 0.0,
+    "sleeve_kg_per_m": 0.0,
+    "sleeve_od_mm": 0.0,
+    "sleeve_wall_mm": 0.0,
+    "type": "",
+    "wall_mm": 2.0,
+    "wires": []
+   }
+  }
+ ]
+}

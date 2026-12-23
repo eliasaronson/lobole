@@ -77,6 +77,19 @@ public:
   // with it is touching where it seats on the other and overlapping where
   // its triangles pierce the other's.
   static std::shared_ptr<const Mesh> FromTriangles(const mesh::TriMesh& m);
+  // What a mesh is made of, and a mesh of it again: every query answers as
+  // the one it was read off does, to the bit. How a routing problem is kept
+  // in a file (core/RouteProblem.h).
+  struct Raw {
+    std::vector<glm::dvec3> corners; // three a triangle
+    std::vector<uint32_t> faces;     // one a triangle
+    std::vector<uint8_t> inner;      // one a triangle (Tri::inner)
+    std::vector<uint8_t> planeFaces; // one a B-Rep face; empty: no plane
+    double deflection = 0.0;
+    bool open = false;
+  };
+  [[nodiscard]] Raw ToRaw() const;
+  static std::shared_ptr<const Mesh> FromRaw(const Raw& raw);
   [[nodiscard]] bool Open() const { return m_open; }
   // These triangles welded into one indexed mesh, adjacency built (a
   // B-Rep's tessellation is a block of vertices a face), on first use:
@@ -266,6 +279,10 @@ private:
     uint32_t left = 0, right = 0;  // 0 = none (the root is never a child)
   };
 
+  // A triangle's box and plane normal from its corners.
+  static void Finish(Tri& t);
+  // The box, the float noise and the tree over m_tris.
+  void FinishAll();
   uint32_t BuildNode(uint32_t start, uint32_t count, int depth);
   // The triangle pairs that meet: `deep` set (and the walk stopped) by the
   // first that meets other than on a surface (to `tolerance`, the float

@@ -481,6 +481,7 @@ set(core_sources
     src/core/Opening.cpp
     src/core/AssemblyCut.cpp
     src/core/AssemblyCutPush.cpp
+    src/core/RouteProblem.cpp
     src/core/RouteSites.cpp
     src/core/RouteMirror.cpp
     src/core/RouteMotion.cpp
@@ -564,6 +565,7 @@ set(core_sources
     src/core/io/SerializeSimulation.cpp
     src/core/io/SerializeStudies.cpp
     src/core/io/SerializeDrawingProjections.cpp
+    src/core/io/SerializeRouteProblem.cpp
     src/core/io/SerializeRouteSolutions.cpp
     src/core/io/SerializeCam.cpp
     src/core/io/SerializePrintProfiles.cpp
@@ -1223,6 +1225,7 @@ set(app_sources
     src/ui/RouteActions.cpp
     src/ui/SpringActions.cpp
     src/ui/OpeningActions.cpp
+    src/ui/RouteProblems.cpp
     src/ui/RouteClips.cpp
     src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp

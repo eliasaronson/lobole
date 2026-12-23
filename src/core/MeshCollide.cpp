@@ -354,7 +354,6 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
   if (tess.indices.size() < 3)
     return mesh;
 
-  glm::dvec3 lo(1e300), hi(-1e300);
   mesh->m_tris.reserve(tess.indices.size() / 3);
   for (size_t i = 0; i + 2 < tess.indices.size(); i += 3) {
     Tri t;
@@ -362,27 +361,12 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
     t.a = glm::dvec3(tess.vertices[tess.indices[i]].position);
     t.b = glm::dvec3(tess.vertices[tess.indices[i + 1]].position);
     t.c = glm::dvec3(tess.vertices[tess.indices[i + 2]].position);
-    t.lo = glm::min(t.a, glm::min(t.b, t.c));
-    t.hi = glm::max(t.a, glm::max(t.b, t.c));
-    {
-      // Only where the cross product fixes the direction to well under the
-      // float the normal is kept in (1e-4 of a right angle: an error of
-      // 1e-12 rad); a sliver keeps zero and is never skipped by its plane.
-      const glm::dvec3 ab = t.b - t.a, ac = t.c - t.a;
-      const glm::dvec3 nn = glm::cross(ab, ac);
-      const double ln = glm::length(nn);
-      if (ln > 1e-4 * glm::length(ab) * glm::length(ac) && ln > 0.0)
-        t.n = glm::vec3(nn / ln);
-    }
-    lo = glm::min(lo, t.lo);
-    hi = glm::max(hi, t.hi);
+    Finish(t);
     mesh->m_tris.push_back(t);
   }
-  mesh->m_min = lo;
-  mesh->m_max = hi;
-  mesh->m_centre = 0.5 * (lo + hi);
-  mesh->m_halfDiagonal = 0.5 * glm::length(hi - lo);
-  mesh->m_deflection = stated ? deflectionMm : glm::length(hi - lo) * 0.002;
+  mesh->FinishAll();
+  mesh->m_deflection =
+      stated ? deflectionMm : glm::length(mesh->m_max - mesh->m_min) * 0.002;
   {
     // Which faces are planes, by the explorer's order the triangles' face
     // ids follow (CADShape::GenerateMesh).
@@ -424,18 +408,77 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
                                tess.indices[3 * t + (k + 1) % 3])))
             mesh->m_tris[t].inner |= static_cast<uint8_t>(1u << k);
     }
-    // a float's half ulp at the farthest vertex, three of them
-    const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
-    mesh->m_planeEps = 3.0 * 6e-8 * farthest + 1e-9;
   }
 
-  mesh->m_order.resize(mesh->m_tris.size());
-  for (uint32_t i = 0; i < mesh->m_order.size(); i++)
-    mesh->m_order[i] = i;
-  mesh->m_nodes.reserve(2 * mesh->m_tris.size() / 4 + 8);
-  mesh->m_nodes.push_back(Node{}); // index 0 is the root
-  mesh->BuildNode(0, static_cast<uint32_t>(mesh->m_order.size()), 0);
   return mesh;
+}
+
+Mesh::Raw Mesh::ToRaw() const {
+  Raw out;
+  for (const Tri& t : m_tris) {
+    out.corners.insert(out.corners.end(), {t.a, t.b, t.c});
+    out.faces.push_back(t.face);
+    out.inner.push_back(t.inner);
+  }
+  out.planeFaces = m_planeFace;
+  out.deflection = m_deflection;
+  out.open = m_open;
+  return out;
+}
+
+std::shared_ptr<const Mesh> Mesh::FromRaw(const Raw& raw) {
+  auto out = std::shared_ptr<Mesh>(new Mesh());
+  out->m_open = raw.open;
+  out->m_planeFace = raw.planeFaces;
+  if (raw.faces.empty())
+    return out;
+  for (size_t i = 0; i < raw.faces.size(); i++) {
+    Tri t;
+    t.a = raw.corners[3 * i];
+    t.b = raw.corners[3 * i + 1];
+    t.c = raw.corners[3 * i + 2];
+    t.face = raw.faces[i];
+    t.inner = raw.inner[i];
+    Finish(t);
+    out->m_tris.push_back(t);
+  }
+  out->m_deflection = raw.deflection;
+  out->FinishAll();
+  return out;
+}
+
+void Mesh::Finish(Tri& t) {
+  t.lo = glm::min(t.a, glm::min(t.b, t.c));
+  t.hi = glm::max(t.a, glm::max(t.b, t.c));
+  // Only where the cross product fixes the direction to well under the
+  // float the normal is kept in (1e-4 of a right angle: an error of
+  // 1e-12 rad); a sliver keeps zero and is never skipped by its plane.
+  const glm::dvec3 ab = t.b - t.a, ac = t.c - t.a;
+  const glm::dvec3 nn = glm::cross(ab, ac);
+  const double ln = glm::length(nn);
+  if (ln > 1e-4 * glm::length(ab) * glm::length(ac) && ln > 0.0)
+    t.n = glm::vec3(nn / ln);
+}
+
+void Mesh::FinishAll() {
+  glm::dvec3 lo(1e300), hi(-1e300);
+  for (const Tri& t : m_tris) {
+    lo = glm::min(lo, t.lo);
+    hi = glm::max(hi, t.hi);
+  }
+  m_min = lo;
+  m_max = hi;
+  m_centre = 0.5 * (lo + hi);
+  m_halfDiagonal = 0.5 * glm::length(hi - lo);
+  // a float's half ulp at the farthest vertex, three of them
+  const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
+  m_planeEps = 3.0 * 6e-8 * farthest + 1e-9;
+  m_order.resize(m_tris.size());
+  for (uint32_t i = 0; i < m_order.size(); i++)
+    m_order[i] = i;
+  m_nodes.reserve(2 * m_tris.size() / 4 + 8);
+  m_nodes.push_back(Node{}); // index 0 is the root
+  BuildNode(0, static_cast<uint32_t>(m_order.size()), 0);
 }
 
 std::shared_ptr<const Mesh> Mesh::FromTriangles(const mesh::TriMesh& m) {
@@ -443,45 +486,25 @@ std::shared_ptr<const Mesh> Mesh::FromTriangles(const mesh::TriMesh& m) {
   out->m_open = !m.Closed();
   if (m.triangles.empty())
     return out;
-  glm::dvec3 lo(1e300), hi(-1e300);
   out->m_tris.reserve(m.triangles.size());
   for (uint32_t t = 0; t < m.triangles.size(); t++) {
     Tri tri;
     tri.a = m.Corner(t, 0);
     tri.b = m.Corner(t, 1);
     tri.c = m.Corner(t, 2);
-    tri.lo = glm::min(tri.a, glm::min(tri.b, tri.c));
-    tri.hi = glm::max(tri.a, glm::max(tri.b, tri.c));
-    const glm::dvec3 ab = tri.b - tri.a, ac = tri.c - tri.a;
-    const glm::dvec3 nn = glm::cross(ab, ac);
-    const double ln = glm::length(nn);
-    if (ln > 1e-4 * glm::length(ab) * glm::length(ac) && ln > 0.0)
-      tri.n = glm::vec3(nn / ln);
+    Finish(tri);
     // One face: every edge another triangle shares is no boundary chord.
     if (m.neighbour.size() == m.triangles.size())
       for (int k = 0; k < 3; k++)
         if (m.neighbour[t][k] != mesh::kNone)
           tri.inner |= static_cast<uint8_t>(1u << k);
-    lo = glm::min(lo, tri.lo);
-    hi = glm::max(hi, tri.hi);
     out->m_tris.push_back(tri);
   }
-  out->m_min = lo;
-  out->m_max = hi;
-  out->m_centre = 0.5 * (lo + hi);
-  out->m_halfDiagonal = 0.5 * glm::length(hi - lo);
   out->m_deflection = 0.0;
-  const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
-  out->m_planeEps = 3.0 * 6e-8 * farthest + 1e-9;
+  out->FinishAll();
   // Its own, already welded: the boolean takes it as it is.
   out->m_welded = std::make_shared<const mesh::TriMesh>(m);
   std::call_once(out->m_weldOnce, [] {});
-  out->m_order.resize(out->m_tris.size());
-  for (uint32_t i = 0; i < out->m_order.size(); i++)
-    out->m_order[i] = i;
-  out->m_nodes.reserve(2 * out->m_tris.size() / 4 + 8);
-  out->m_nodes.push_back(Node{});
-  out->BuildNode(0, static_cast<uint32_t>(out->m_order.size()), 0);
   return out;
 }
 
