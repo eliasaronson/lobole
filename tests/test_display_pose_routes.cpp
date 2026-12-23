@@ -20,6 +20,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteLive.h"
+#include "ui/Shutter.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -318,5 +319,40 @@ TEST_CASE("A display pose is prepared without being shown",
   (void)ui::ShowDisplayPose(p.state, shown);
   CHECK(p.state.displayPose == shown);
   EndOnStop(p, {300, 100, 0}, a);
+  CHECK(p.Car().Version() == version);
+}
+
+// However a blurred still ends: a sub-frame whose pose cannot be shown, the
+// first or a later one, leaves the pose shown before it drawn as it was.
+TEST_CASE("A shutter that fails part way puts the pose before it back",
+          "[route][display_pose]") {
+  Project p;
+  const uint64_t version = p.Car().Version();
+  const glm::dvec3 a{300, 160, 40}, b{260, 40, -30};
+  (void)p.Pose(a, ui::PoseRoutes::Carried);
+  const auto shown = p.state.displayPose;
+  ui::DisplayPoseRequest req;
+  req.places.push_back({{p.occB}, b, std::nullopt});
+  req.routes = ui::PoseRoutes::Carried;
+  const auto good = ui::PrepareDisplayPose(p.state, req);
+  auto other = std::make_shared<ui::DisplayPose>(*good);
+  other->assembly++; // another assembly's: refused as it is shown
+  for (const size_t fails : {size_t{0}, size_t{1}}) {
+    INFO("sub-frame " << fails << " fails");
+    std::vector<ui::SubFrame> frames(2);
+    frames[0].pose = frames[1].pose = good;
+    frames[fails].pose = other;
+    {
+      ui::Shutter shutter(p.state, frames);
+      for (size_t i = 0; i < fails; i++)
+        shutter.Place(i);
+      if (fails > 0)
+        CHECK(p.state.displayPose == good);
+      CHECK_THROWS(shutter.Place(fails));
+      CHECK(shutter.Shown().size() == fails);
+    }
+    CHECK(p.state.displayPose == shown);
+    EndOnStop(p, {300, 100, 0}, a);
+  }
   CHECK(p.Car().Version() == version);
 }

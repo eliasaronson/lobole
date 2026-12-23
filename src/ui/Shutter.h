@@ -59,6 +59,7 @@ private:
   std::vector<SubFrame> m_frames;
   std::vector<DisplayPoseOutcome> m_shown;
   std::vector<std::vector<DisplayPoseOutcome::StaleRoute>> m_routes;
+  bool m_showing = false; // still set after a pose that failed as it was shown
   std::shared_ptr<const DisplayPose> m_before;
   std::optional<Camera> m_camera;
 };

@@ -24,8 +24,12 @@ Shutter::Shutter(AppState& state, std::vector<SubFrame> frames)
 Shutter::~Shutter() {
   if (m_camera && m_state.camera)
     *m_state.camera = *m_camera;
-  if (m_shown.empty())
+  if (m_shown.empty() && !m_showing)
     return; // no pose was shown
+  // One that failed as it was shown may have taken what the pose before it
+  // was drawn with: that one is drawn anew, not carried over.
+  if (m_showing)
+    ClearDisplayPose(m_state);
   if (!m_before) {
     ClearDisplayPose(m_state);
     return;
@@ -45,7 +49,9 @@ Shutter::~Shutter() {
 void Shutter::Place(size_t i) {
   const SubFrame& f = m_frames.at(i);
   if (f.pose) {
+    m_showing = true;
     m_shown.push_back(ShowDisplayPose(m_state, f.pose));
+    m_showing = false;
     if (f.pose->request.routes == PoseRoutes::Solved)
       FinishDisplayPoseRoutes(m_state);
     m_routes.push_back(DisplayPoseRouteRows(m_state));
