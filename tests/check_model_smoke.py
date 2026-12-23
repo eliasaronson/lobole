@@ -615,11 +615,15 @@ def slow_ones(d):
            magnitude=10.0, direction=[0, 0, -1])
     d.call("set_active_part", part="Arm")
     c = check(d.call("check_model", run=["studies"]), "studies")
-    expect(c["status"] == "passed" and
-           c["covered"].startswith("1 current result of 1"), c)
+    feats = d.call("ping").get("features", {})
+    if feats.get("fem") and feats.get("mesher"):
+        expect(c["status"] == "passed" and
+               c["covered"].startswith("1 current result of 1"), c)
+        expect(check(d.call("check_model"), "studies")["status"] == "passed",
+               "the result it kept")
+    else:       # a build without a mesher says that is why
+        expect(c["status"] == "not_checked" and "failed: " in c["why"], c)
     expect(not d.call("background_jobs")["jobs"], "nothing left running")
-    expect(check(d.call("check_model"), "studies")["status"] == "passed",
-           "the result it kept")
 
     # A screw in the air.
     d.call("set_active_part", part="Swing")
