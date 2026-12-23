@@ -515,7 +515,11 @@ if [ -n "$wt" ] && [ -d "$wt" ]; then
         # Main's last save is in the worktree's history and main has nothing
         # uncommitted (the worktree started from main's copy and saved on):
         # the worktree's REPLACES main's, whole.
-        mainHead="$(git -C "$dest" rev-parse -q HEAD 2>/dev/null || true)"
+        # Each with a history of its own: without one git would answer for
+        # the checkout round it, whose HEAD is always an ancestor.
+        mainHead=""
+        [ -d "$dest/.git" ] && [ -d "$wt/scratch/$rel/.git" ] &&
+          mainHead="$(git -C "$dest" rev-parse -q HEAD 2>/dev/null || true)"
         if [ -n "$mainHead" ] &&
            [ -z "$(git -C "$dest" status --porcelain 2>/dev/null)" ] &&
            git -C "$wt/scratch/$rel" merge-base --is-ancestor "$mainHead" HEAD \
