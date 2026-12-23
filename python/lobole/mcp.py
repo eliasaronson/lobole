@@ -1245,6 +1245,17 @@ def _example(name):
 # Connection
 # ---------------------------------------------------------------------------
 
+def _untitled(schema):
+    """`schema` without its `title` texts (a PROPERTY named title is an
+    object, and stays)."""
+    if isinstance(schema, dict):
+        return {k: _untitled(v) for k, v in schema.items()
+                if not (k == "title" and isinstance(v, str))}
+    if isinstance(schema, list):
+        return [_untitled(v) for v in schema]
+    return schema
+
+
 class _Server(MCPServer):
     """MCPServer with the two guarantees the tools below are written against.
 
@@ -1263,6 +1274,14 @@ class _Server(MCPServer):
     """
 
     _lock = None
+
+    async def list_tools(self):
+        """The tools without the titles pydantic writes into a schema: each
+        is its key's name again, 2,000 characters of every session's list
+        (docs/scripting/mcp.md#the-size-budget)."""
+        return [t.model_copy(update={
+            "input_schema": _untitled(t.input_schema)})
+            for t in await super().list_tools()]
 
     async def call_tool(self, name, arguments, context=None):
         if self._lock is None:
@@ -1516,23 +1535,59 @@ def _answer(out, precise=False):
                       separators=(",", ":"), ensure_ascii=False)
 
 
-def _tool(description, more=""):
+# The RPCs each announced tool can send; None is any of them. What a tool may
+# claim to be follows from it (_hints), and mcp_formats_gate holds it to the
+# `_call`s the tool's code reaches.
+_TOOL_REACHES: dict[str, tuple[str, ...] | None] = {}
+_TOOL_HINTS: dict[str, dict[str, bool]] = {}
+
+
+def _hints(name, view=False, adds=False):
+    """The protocol's hints for one tool (docs/scripting/mcp.md#tool-hints):
+    only what is certain, since a client may skip its confirmation on one.
+    An unmarked tool gets the protocol's defaults, the cautious end of each:
+    not read-only, destructive, not idempotent, open world.
+
+    Read-only is never said here by hand: it is so when every RPC the tool
+    reaches is ReadOnly in the app's own table. `view`: it sets how the model
+    is LOOKED AT, to what the call says, and touches nothing else. `adds`: it
+    only ever adds to the document."""
+    from lobole.rpc import READ_ONLY
+    reaches = _TOOL_REACHES[name]
+    if reaches is None:
+        return {}
+    hints = {"openWorldHint": False}
+    if all(m in READ_ONLY for m in reaches):
+        hints["readOnlyHint"] = True
+    elif view or adds:
+        hints["destructiveHint"] = False
+        if view:
+            hints["idempotentHint"] = True
+    return hints
+
+
+def _tool(description, more="", reaches=(), **marks):
     """@mcp.tool, keeping the description and its longer prose for help(),
     and answering a dict as compact JSON text (_answer). Registered
     unstructured, so the SDK neither indents the answer nor publishes an
-    output schema per tool."""
+    output schema per tool. `reaches`: the RPCs it sends when not the one of
+    its own name (None: any); `marks` are _hints's."""
     import functools
 
     def register(f):
         _TOOL_DESC[f.__name__] = description
         if more:
             _TOOL_HELP[f.__name__] = more
+        _TOOL_REACHES[f.__name__] = (None if reaches is None
+                                     else tuple(reaches) or (f.__name__,))
+        hints = _TOOL_HINTS[f.__name__] = _hints(f.__name__, **marks)
 
         @functools.wraps(f)
         def answer(*args, **kwargs):
             out = f(*args, **kwargs)
             return _answer(out) if isinstance(out, (dict, list)) else out
-        mcp.tool(description=description, structured_output=False)(answer)
+        mcp.tool(description=description, structured_output=False,
+                 annotations=hints or None)(answer)
         return f
     return register
 
@@ -2093,7 +2148,8 @@ def list_variables() -> dict:
        "both. Any other base_plane is refused. For an off-axis plane use "
        "rpc('add_section', {plane_id | tilt_u, tilt_v}). Below means z "
        "<= offset for xy, y <= for xz, x <= for yz. View the cut from "
-       "the removed side.")
+       "the removed side.",
+       view=True)
 def set_section(enabled: bool = True, base_plane: str | None = None,
                 offset: float | None = None, reverse: bool | None = None,
                 add: bool | None = None) -> dict:
@@ -2311,7 +2367,8 @@ def list_elements(body: int | None = None, part: str | int | None = None,
           "refused with the size that does (diagnostic does_not_fit, "
           "fits.fits_mm); fit=\"reduce\" builds that size instead, stores "
           "it, and answers reduced {param, asked_mm, built_mm, basis}.\n\n"
-          + FEATURE_INDEX)
+          + FEATURE_INDEX,
+       adds=True)
 def add_feature(feature: dict, fit: str | None = None,
                 expect_revision: dict | None = None) -> dict:
     return _call("add_feature", feature=feature,
@@ -2923,7 +2980,8 @@ def screenshot(view: str = "", path: str = "",
 
 @_tool("Snap the camera to a standard view "
           "(front|back|left|right|top|bottom|iso); fit=true (default) frames "
-          "the whole model. Instant — safe to screenshot right after.")
+          "the whole model. Instant — safe to screenshot right after.",
+       view=True)
 def view(name: str, fit: bool = True) -> dict:
     return _call("view", name=name, fit=fit)
 
@@ -2954,7 +3012,8 @@ _reference("set_settings", "Change user preferences, e.g. "
           "'full' — ambient occlusion off, half-res (default) or full-res. "
           "shadow_map: 1024|2048 texels. Useful for A/B-ing renders via "
           "screenshot. Starts a --headless instance's renderer; refused as "
-          "no_renderer where none can be had.")
+          "no_renderer where none can be had.",
+       view=True)
 def set_render_options(shadows: bool | None = None, ssao: str | None = None,
                        shadow_map: int | None = None) -> dict:
     return _call("set_render_options", **_given(
@@ -2975,7 +3034,8 @@ _reference("select_face", "Select a B-Rep face. Preferred: by STABLE element nam
           "the roll and is refused within 1 degree of the view direction. "
           "fov_deg: the lens, vertical, 2-120 (default 30); the eye stays, "
           "so fit_view after it; view() resets it. "
-          "Returns position, target, distance, fov_deg.")
+          "Returns position, target, distance, fov_deg.",
+       view=True)
 def set_camera(target: list | None = None, eye: list | None = None,
                direction: list | None = None, up: list | None = None,
                distance: float | None = None,
@@ -3035,7 +3095,9 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                    sun_elevation_deg=sun_elevation_deg, fit=fit,
                    ground=ground, sub_frames=sub_frames)
     if mode == "quick":
-        extra = {"line_weight": line_weight} if line_weight else {}
+        extra: dict = {"line_weight": line_weight} if line_weight else {}
+        if linear_path:  # the path tracer's, as the app will say
+            extra["linear_path"] = linear_path
         if bounces != 3:  # asked for: the app says it is the path tracer's
             extra["bounces"] = bounces
         r = _call("render_still", width=width, height=height, mode="quick",
@@ -3099,8 +3161,6 @@ _reference("add_simulation", "Make another simulation of a part or an "
           "tab, with no study. Every study of a simulation shares its "
           "participant table, so a second table is a second simulation: "
           "add_simulation {subject, name, participants}, then add_study "
-        if linear_path:  # the path tracer's, as the app will say
-            extra["linear_path"] = linear_path
           "{simulation: name}. Takes configuration, mesh_size_mm and "
           "participants as set_simulation does.")
 
@@ -3505,7 +3565,8 @@ _reference("ui_action", _UI_ACTION_DOC)
        "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
        "describe() lists the areas and their methods, "
        "describe(area='<area>') one area's rows, describe(query='<what it "
-       "does>') ranks them with signatures. Prefer this over guessing.")
+       "does>') ranks them with signatures. Prefer this over guessing.",
+       reaches=None)
 def rpc(method: str, params: dict | None = None,
         precise: bool = False, sheet: bool = False) -> dict | str | tuple:
     if method == "render_sheet":
@@ -3622,7 +3683,8 @@ def _rpc(method, params):
        "in the returned cwd, a scratch directory. Same trust domain as "
        "the rpc tool -- it drives the same instance with the same "
        "powers. `expect` is judged by check_expect, and its miss carries "
-       "the script's output.")
+       "the script's output.",
+       reaches=None)
 def execute_script(script: str, timeout: float = 120.0,
                    expect: dict | None = None,
                    sheet: bool = False) -> dict | str | tuple:
@@ -3692,7 +3754,8 @@ def _connect_if_needed():
           "these tools are talking to. Instances announce themselves when "
           "they open a remote port, so no port has to be guessed. Use this "
           "when a call reports several instances (set LOBOLE_PORT to "
-          "choose) or nothing reachable.")
+          "choose) or nothing reachable.",
+       reaches=("ping",))
 def instances() -> dict:
     live = _running_instances()
     cmd = _start_hint() or "lobole"
@@ -3837,7 +3900,8 @@ def _document(ask):
        "to model here (read it first); help('examples') for complete "
        "builds, help(example=name) for one ready to send; "
        "help('review-checklist'), help('design-guide') or any docs/ path "
-       "a text cites, #anchor and all. No argument: the index.")
+       "a text cites, #anchor and all. No argument: the index.",
+       reaches=("describe",))
 def help(method: str = "", example: str = "") -> dict:
     if example:
         if method:

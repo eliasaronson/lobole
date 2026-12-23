@@ -20,7 +20,8 @@ It also holds every text an agent reads to the method tables
 (tests/agent_prose.py: the prompt, the instructions, the format texts, the
 tools' descriptions, the help() reference, the describe rows), and lints
 every schema describe publishes and, where the SDK is installed, every
-tool's input schema for portability.
+tool's input schema for portability. Each tool's hints (read-only and the
+rest) are held to the app's ReadOnly flags and to the RPCs its code sends.
 
 Usage: mcp_formats_gate.py <path-to-designer-binary>
 """
@@ -103,8 +104,8 @@ def announced_tools(m):
 # In characters, which needs no tokenizer and measures the same anywhere;
 # the summary prints the estimate in tokens beside it (characters / 4).
 # Trimmed, never raised: a new text pays for itself by cutting another.
-BUDGET_TOTAL = 24400  # 24365 measured: about 6.1k tokens
-BUDGET_TOOL = 2700  # add_feature, 2551 measured
+BUDGET_TOTAL = 24400  # 23266 measured: about 6.1k tokens
+BUDGET_TOOL = 2700  # add_feature, 2599 measured
 
 
 def tool_sizes(m):
@@ -187,6 +188,74 @@ def schema_problems(schema, where):
     elif isinstance(schema, list):
         for i, v in enumerate(schema):
             out += schema_problems(v, f"{where}[{i}]")
+    return out
+
+
+def rpc_reach(m):
+    """{module function: the RPC names its code can send}, "*" for a call
+    whose method is not a literal; a function reaches what it calls."""
+    import ast
+    with open(m.__file__) as f:
+        tree = ast.parse(f.read())
+    defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    sends, uses = {}, {}
+    for name, node in defs.items():
+        sends[name], uses[name] = set(), set()
+        own = {a.arg for a in ast.walk(node) if isinstance(a, ast.arg)} | {
+            a.id for a in ast.walk(node)
+            if isinstance(a, ast.Name) and isinstance(a.ctx, ast.Store)}
+        for c in ast.walk(node):
+            # Named at all is reached: a function handed on is called too.
+            if isinstance(c, ast.Name) and c.id in defs \
+                    and c.id not in own | {"_call"}:
+                uses[name].add(c.id)
+            if not isinstance(c, ast.Call):
+                continue
+            to = c.func.id if isinstance(c.func, ast.Name) else \
+                c.func.attr if isinstance(c.func, ast.Attribute) and \
+                getattr(c.func.value, "id", "") == "_client" and \
+                c.func.attr in ("call", "request") else None
+            if to in ("_call", "call", "request"):
+                a = c.args[0] if c.args else None
+                sends[name].add(a.value if isinstance(a, ast.Constant)
+                                else "*")
+    changed = True
+    while changed:
+        changed = False
+        for name in defs:
+            more = set().union(*(sends[u] for u in uses[name])) \
+                - sends[name] if uses[name] else set()
+            if more:
+                sends[name] |= more
+                changed = True
+    return sends
+
+
+def hint_problems(m, desc):
+    """The tools' hints against the app's own ReadOnly flags and the code
+    behind each tool (docs/scripting/mcp.md#tool-hints): what a tool can send
+    is what it declares, only a tool whose every RPC is ReadOnly says so, and
+    a door to any RPC claims nothing."""
+    out = []
+    read_only = {r["name"] for r in desc["methods"] if r.get("read_only")}
+    reach = rpc_reach(m)
+    for name, declared in sorted(m._TOOL_REACHES.items()):
+        # ping is how a connection is made, by whichever tool comes first.
+        sent = reach[name] - {"ping"}
+        hints = m._TOOL_HINTS[name]
+        if declared is None:
+            if hints:
+                out.append(f"tool {name} reaches any RPC and claims {hints}")
+            continue
+        if not sent <= set(declared):
+            out.append(f"tool {name} sends {sorted(sent - set(declared))}, "
+                       f"which its `reaches` does not say")
+        if hints.get("readOnlyHint") and not set(declared) <= read_only:
+            out.append(f"tool {name} claims to be read-only, and the app "
+                       f"does not say so of "
+                       f"{sorted(set(declared) - read_only)}")
+        if hints.get("readOnlyHint") and "destructiveHint" in hints:
+            out.append(f"tool {name} is read-only and says more: {hints}")
     return out
 
 
@@ -366,6 +435,20 @@ def main():
                             "serve")
     # Every text an agent reads names only what exists.
     tools = announced_tools(m)
+    problems += hint_problems(m, desc)
+    # Planted: a tool that writes, one that sends what it does not declare,
+    # and the door to every RPC, each claiming to be read-only.
+    kept = dict(m._TOOL_HINTS), dict(m._TOOL_REACHES)
+    for name, reaches in (("undo", ("undo",)), ("undo", ("get_state",)),
+                          ("rpc", None)):
+        m._TOOL_HINTS[name] = {"readOnlyHint": True}
+        m._TOOL_REACHES[name] = reaches
+        if not any(name in p for p in hint_problems(m, desc)):
+            problems.append(f"the hint check does not see {name} planted as "
+                            f"read-only over {reaches}")
+        for now, was in zip((m._TOOL_HINTS, m._TOOL_REACHES), kept):
+            now.clear()
+            now.update(was)
     # help('<tool>') has prose for every tool the server announces, and
     # help() lists it.
     for name in sorted(tools):

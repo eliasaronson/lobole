@@ -183,6 +183,37 @@ up front small; the `rpc-only` benchmark arm measures that trade
 questions: `mode` says whether a rendered frame exists, `ui_actions` whether
 this build can drive its GUI.
 
+### Tool hints
+
+A tool carries the protocol's hints (`_hints` in `lobole/mcp.py`), and only
+those that are certain: a client may skip its confirmation on one, so a wrong
+one is worse than none. What is not said keeps the protocol's default, the
+cautious end: not read-only, destructive, not idempotent, open world.
+
+| hint | tools |
+|---|---|
+| read-only | `describe`, `help`, `instances`, `get_state`, `list_variables`, `mass_properties`, `check_geometry`, `measure`, `list_elements` |
+| not destructive, idempotent | `view`, `set_camera`, `set_section`, `set_render_options`: how the model is looked at, set to what the call says |
+| not destructive | `add_feature`, which only appends |
+| not open world | every tool but `rpc` and `execute_script` |
+| none | `rpc` and `execute_script`, which can reach any RPC (and a script anything at all) |
+
+- **Read-only is never written by hand.** `_tool` records the RPCs a tool
+  sends (its own name, or `reaches=`), and the hint is given when every one
+  is `ReadOnly` in the app's method table (`lobole.rpc.READ_ONLY`, generated
+  from it).
+- **`mcp_formats_gate` holds it to the code**: the RPCs each tool's function
+  can send, read from the source through the functions it calls, are among
+  the ones declared; a read-only tool's are `read_only` in the running app's
+  `describe`; a door to any RPC claims nothing. It plants one of each.
+- **Left unmarked in doubt**: `screenshot`, `render_still` and the exports
+  write a file, over one that is there; `set_variable` and `modify_feature`
+  replace what was; `delete_feature`, `undo`, `new_project`, `open_project`
+  and `save_project` plainly do more than add.
+- The first call of a session, a read-only one too, may start a private
+  `--headless` instance ([autostart](#autostart)). It touches no document of
+  the user's.
+
 ### Shorter answers
 
 A tool answers compact JSON text (`_answer`: `separators=(",", ":")`),
@@ -224,10 +255,11 @@ reader takes either, and Claude Code reads the text (checked by hand with
 The instructions and the tool list load into every session before the
 agent asks anything, so `mcp_formats_gate` measures them: the server's
 `INSTRUCTIONS` plus every announced tool as `tools/list` serializes it
-(name, description, input schema), and each tool alone, against
+(name, description, input schema, hints), and each tool alone, against
 `BUDGET_TOTAL` and `BUDGET_TOOL`. With the SDK it measures the real list;
 without it, the descriptions. The limits sit at what the slimmed list
-measured plus 5%, and the failure says where a long text belongs:
+measured plus 5% (the schemas' `title`s, each its key's name again, are not
+sent: `_untitled`), and the failure says where a long text belongs:
 `_TOOL_HELP` for a tool, `FEATURE_ROWS` for a feature type. Each run plants
 an oversized description and fails unless the budget catches it. The
 budget is in characters, which needs no tokenizer and measures the same
@@ -539,7 +571,8 @@ through the transport and holds each answer to its own row.
   ([the size budget](#the-size-budget)), each announced tool having
   `help()` prose, each announced tool's signature against its RPC's row, every agent-facing text's names
   ([above](#every-text-names-only-what-exists)), every cited `docs/` path
-  and `#anchor` being one `help()` serves, no `help()` topic named as a
+  and `#anchor` being one `help()` serves, each tool's
+  hints ([tool hints](#tool-hints)), no `help()` topic named as a
   method or a tool, and the schemas' portability, headless (each with a
   planted case).
 - `mcp_short_gate` (headless) — `_short` on fixed cases, and through a
