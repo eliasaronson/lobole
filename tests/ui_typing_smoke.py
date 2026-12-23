@@ -19,6 +19,7 @@ Usage: ui_typing_smoke.py <path-to-designer-binary>
 """
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -243,6 +244,13 @@ def ask_is_out_of_reach(d, grid):
     refused(d, "item_click", why, ref="//###TerminalPanel/###term_claude")
     refused(d, "item_click", why, ref="//###TerminalPanel/###term_newtab")
     refused(d, "item_click", why, id=grid, button=2)  # middle-click pastes
+    # item_input moves the pointer there itself, types and presses Enter.
+    with tempfile.TemporaryDirectory() as tmp:
+        made = os.path.join(tmp, "made")
+        refused(d, "item_input", why, id=grid, value=f"touch '{made}'")
+        refused(d, "item_input", why, id=grid, value=7)
+        time.sleep(1.0)  # a shell that had been given it would have run it
+        expect(not os.path.exists(made), "and no shell ran what it said")
 
 
 def main():

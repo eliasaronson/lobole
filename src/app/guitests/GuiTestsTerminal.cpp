@@ -708,6 +708,14 @@ void RegisterTerminalGuiTests(ImGuiTestEngine* engine) {
     ctx->ItemClick("//Terminal###TerminalPanel/###term_newtab");
     ctx->Yield(2);
     IM_CHECK_EQ(ui::TerminalSessionCount(*s_App), sessions);
+    // Keys, whichever action sends them: the pointer over the grid is all a
+    // shell asks for.
+    s_App->terminalRefusedRemote = false;
+    ctx->MouseMove("//Terminal###TerminalPanel/###term_grid");
+    ctx->KeyCharsAppendEnter("typed-by-a-script");
+    ctx->Yield(2);
+    IM_CHECK(s_App->terminalRefusedRemote);
+    IM_CHECK(ScreenText().find("typed-by") == std::string::npos);
     IM_CHECK(ScreenText().find("About") == std::string::npos);
     IM_CHECK(ScreenText().find("claude") == std::string::npos);
     s_App->remoteInputFrames = 0;

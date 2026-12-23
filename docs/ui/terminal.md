@@ -187,7 +187,10 @@ A terminal runs arbitrary commands as the user, as their own terminal does;
 it adds convenience, not privilege. It is not a remote-controllable surface:
 no RPC runs a command, and nothing in `ui_action` types into it.
 
-- `key_chars` and `key_press` refuse while the pointer is over it.
+- **Keys** a `ui_action` sends while the pointer is over it are dropped where
+  the panel reads the keyboard, and the action is answered with an error,
+  whichever action it was (`item_input` moves the pointer there itself).
+  `key_chars` and `key_press` refuse before they send any.
 - What a **widget** writes to a session, or starts one with (Ask about this,
   Claude Code, a middle-click paste, a new tab, New shell), asks
   `RefusedToScript` first. `RemoteServer` keeps `AppState::remoteInputFrames`

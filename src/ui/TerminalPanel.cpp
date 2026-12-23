@@ -388,6 +388,20 @@ size_t BufferLineOfRow(const Session& t, int r, int sb) {
   return sbCount + static_cast<size_t>(r - sb);
 }
 
+// Whether this frame brought a key or a character, a modifier alone aside.
+bool KeysWaiting() {
+  if (ImGui::GetIO().InputQueueCharacters.Size > 0)
+    return true;
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_MouseLeft; k++) {
+    const auto key = static_cast<ImGuiKey>(k);
+    const bool modifier =
+        key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper;
+    if (!modifier && ImGui::IsKeyPressed(key, true))
+      return true;
+  }
+  return false;
+}
+
 // Keyboard, but only while the pointer is over the panel. See the header and
 // docs/ui/terminal.md: hover, not focus, is what decides — an invisible
 // focus state deciding whether Ctrl+Z undoes a feature or suspends a job is
@@ -1097,9 +1111,15 @@ void DrawTerminalPanel(AppState& state) {
   }
 
   if (t.capturing) {
-    const TabRequest fromKeys = HandleInput(t);
-    if (fromKeys != TabRequest::None)
+    // A script's keys are dropped whole: whichever action typed them, they
+    // reach neither the shell nor the tab chords.
+    if (state.remoteInputFrames > 0) {
+      if (KeysWaiting())
+        (void)RefusedToScript(state);
+    } else if (const TabRequest fromKeys = HandleInput(t);
+               fromKeys != TabRequest::None) {
       request = fromKeys;
+    }
   }
 
   ImGui::End();
