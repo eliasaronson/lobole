@@ -1370,11 +1370,34 @@ def cmd_replay(args):
     return 0
 
 
+def asked_fillet(tr, case, commands, first):
+    """The .fillet file beside a case's bodies where its first blend is a
+    constant-radius fillet: its radius, whether the case says a blend of that
+    size exists there, and the points it picks the edges by; or None."""
+    c = commands[first]
+    if c.get("command") != "solid.fillet":
+        return None
+    try:
+        radius, points = tr.constant_fillet(c.get("params") or {})
+    except Untranslated:
+        return None
+    outcome = load_expected(case).get("outcome") or "solid"
+    # Another kernel built the case, or its answer is the refusal of this
+    # very command. A later command's refusal says nothing of this one.
+    exists = {"solid": "yes"}.get(outcome, "unknown")
+    if outcome == "refused" and first == len(commands) - 1:
+        exists = "no"
+    return "".join([f"radius {radius!r}\n", f"exists {exists}\n"]
+                   + ["at {!r} {!r} {!r}\n".format(*p) for p in points])
+
+
 def cmd_export_breps(args):
     """Each case with a fillet or chamfer, built to just before its first
     one, every body written as a BREP into `out`: the bodies the hidden
     "[.fit_sweep]" test blends past their bounds
-    (docs/modeling/README.md#bounds-that-refuse)."""
+    (docs/modeling/README.md#bounds-that-refuse), and what a case's fillet
+    asks of them beside each (asked_fillet), which the blend scoreboard
+    builds (docs/modeling/README.md#the-blend-scoreboard)."""
     check_source()
     os.makedirs(args.out, exist_ok=True)
     inst = Instance(args.binary)
@@ -1397,9 +1420,14 @@ def cmd_export_breps(args):
                 for command in commands[:first]:
                     tr.command(command)
                 n = len(d.call("get_state")["bodies"])
+                asked = asked_fillet(tr, case, commands, first)
                 for b in range(n):
-                    d.call("export_brep", body=b, path=os.path.join(
-                        args.out, case.replace("/", "__") + f"-b{b}.brep"))
+                    stem = os.path.join(
+                        args.out, case.replace("/", "__") + f"-b{b}")
+                    d.call("export_brep", body=b, path=stem + ".brep")
+                    if asked is not None:
+                        with open(stem + ".fillet", "w") as f:
+                            f.write(asked)
                 print(f"{case}: {n} bodies", flush=True)
             except (ConnectionError, TimeoutError) as e:
                 print(f"{case}: instance died: {e}", flush=True)

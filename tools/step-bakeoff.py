@@ -10,6 +10,7 @@ tools/bench.py: how an OpenCASCADE upgrade or a reader patch is measured.
     tools/step-bakeoff.py run BINARY (MANIFEST | --dir DIR) [--json OUT]
     tools/step-bakeoff.py check BINARY MANIFEST [--shard K/N] [-k TEXT]
     tools/step-bakeoff.py bless BINARY MANIFEST
+    tools/step-bakeoff.py export-breps BINARY MANIFEST DIR [-k REGEX]
     tools/step-bakeoff.py self-test
 
 A MANIFEST is JSON: {"corpus": name, "archive"?: {"url", "sha256"},
@@ -40,7 +41,11 @@ pass that no longer passes, a known row that passes or fails otherwise, a
 number that moved from its accepted one (drift), and a file with no row. It
 never downloads: with a file missing from the cache it exits 77, naming the
 `fetch` command. `bless` writes the accepted numbers and the `pass` rows,
-and refuses while a failing file has no `known` row. `self-test` grades
+and refuses while a failing file has no `known` row. `export-breps` writes
+every body the files import as (one BREP a body; with -k, of the files whose
+name the pattern matches) into DIR, for the blend
+scoreboard (docs/modeling/README.md#the-blend-scoreboard); it never
+downloads either, and exits 77 as `check` does. `self-test` grades
 planted results, with no app and no files.
 """
 import argparse
@@ -49,6 +54,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -623,6 +629,44 @@ def cmd_bless(args):
     return 1 if bad else 0
 
 
+def cmd_export_breps(args):
+    """Every body of every file, as the app imports it."""
+    from smoke_app import launch_app
+    from lobole.client import Client
+    files = corpus(args)
+    if files is None:
+        return SKIP
+    os.makedirs(args.out, exist_ok=True)
+    app = launch_app(os.path.abspath(args.binary))
+    try:
+        d = Client.wait_for(app.port, strict=True)
+        for e in files:
+            if not re.search(args.k, name_of(e)):
+                continue
+            stem = os.path.splitext(name_of(e))[0].replace("/", "__")
+            d.call("new_project")
+            try:
+                d.call("import_step", path=cached(e), keep_origin=True)
+                n = len(d.call("get_state")["bodies"])
+                for b in range(n):
+                    d.call("export_brep", body=b, path=os.path.join(
+                        os.path.abspath(args.out), f"{stem}-b{b}.brep"))
+            except (ConnectionError, TimeoutError):
+                raise
+            except Exception as err:  # noqa: BLE001 -- the app said no
+                print(f"{stem}: not exported: {err}", flush=True)
+                continue
+            print(f"{stem}: {n} body(ies)", flush=True)
+    finally:
+        app.terminate()  # by its pid: the Popen's
+        try:
+            app.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            app.kill()
+            app.wait(timeout=10)
+    return 0
+
+
 def cmd_self_test(_args):
     """The grading on planted results, and every manifest's table."""
     import copy
@@ -747,10 +791,15 @@ def main():
     b = sub.add_parser("bless")
     b.add_argument("binary")
     b.add_argument("manifest")
+    x = sub.add_parser("export-breps")
+    x.add_argument("binary")
+    x.add_argument("manifest")
+    x.add_argument("out")
+    x.add_argument("-k", default="", help="only files this pattern matches")
     sub.add_parser("self-test")
     args = ap.parse_args()
     return {"fetch": cmd_fetch, "run": cmd_run, "check": cmd_check,
-            "bless": cmd_bless, "self-test": cmd_self_test}[args.cmd](args)
+            "bless": cmd_bless, "export-breps": cmd_export_breps, "self-test": cmd_self_test}[args.cmd](args)
 
 
 if __name__ == "__main__":

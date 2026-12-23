@@ -1915,7 +1915,9 @@ each file to its row of `tests/step_corpus/nist-pmi.json`. It runs in the
 nightly suites and on a merge that touches the reader or the writer
 ([what a merge runs](../ui/testing.md#what-a-merge-runs)). A run never
 downloads: with a file missing from the cache every shard is skipped, naming
-the `fetch` command. A file is graded on
+the `fetch` command. `export-breps BINARY MANIFEST DIR [-k REGEX]` writes
+the bodies the files import as, for the [blend
+scoreboard](../modeling/README.md#the-blend-scoreboard). A file is graded on
 
 - opening, every body valid and closed (class `open`, `invalid`);
 - the volume and the area it states, within 1e-5, and the centroid, within

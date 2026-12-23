@@ -1221,17 +1221,21 @@ class Translator:
             raise Untranslated(f"`{command}` whose `{key}` are not points")
         return [self.vec(q) for q in v]
 
-    def c_solid_fillet(self, p):
+    def constant_fillet(self, p):
+        """(radius, the points picked) of a `solid.fillet` this can build."""
         self.only(p, {"edges", "radius", "type", "tangent_chain", "name",
                       "body"}, "solid.fillet")
         if p.get("type", "constant") != "constant":
             raise Untranslated(f"`solid.fillet` of type `{p['type']}`")
         if p.get("tangent_chain") is False:
             raise Untranslated("`solid.fillet` with `tangent_chain` off")
+        return self.num(p["radius"]), self._points(p["edges"], "solid.fillet",
+                                                   "edges")
+
+    def c_solid_fillet(self, p):
+        radius, points = self.constant_fillet(p)
         self.feature({"type": "Fillet", "name": p.get("name") or "Fillet",
-                      "radius": self.num(p["radius"]),
-                      "edges": self.edge_picks(self._points(
-                          p["edges"], "solid.fillet", "edges"))})
+                      "radius": radius, "edges": self.edge_picks(points)})
 
     def c_solid_chamfer(self, p):
         self.only(p, {"edges", "distance", "tangent_chain", "name", "body"},
