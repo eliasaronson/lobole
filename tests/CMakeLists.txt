@@ -1846,7 +1846,8 @@ add_test(NAME render_lens_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_lens_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_lens_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300 RESOURCE_LOCK gpu)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # A traced still's linear light (`linear_path`) and tools/still-noise.py, which
 # measures its noise (docs/rendering/still-render.md#measuring-noise).
