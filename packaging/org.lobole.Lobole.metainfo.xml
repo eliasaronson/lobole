@@ -24,6 +24,26 @@
   <url type="homepage">https://github.com/eliasaronson/lobole</url>
   <url type="bugtracker">https://github.com/eliasaronson/lobole/issues</url>
   <releases>
+    <release version="0.5.1" date="2026-12-23">
+      <description>
+        <p>A security fix for the terminal panel, one check of a whole model, hoses and cables that find their own way, and motion blur. If you use 0.5.0, update.</p>
+        <ul>
+          <li>Security: another program on the same computer could type and run commands in the terminal panel through the app's remote port, when the app was open in a window. Only your own keys, clicks and pastes reach the shell now</li>
+          <li>check_model checks a whole part or assembly in one call and answers one list, worst first, with what it did not check and why</li>
+          <li>Routes: propose_route looks for a clear way round what stands in a hose's or a cable's path and answers the via points for it. It changes nothing until they are given to set_route. It judges the parts where they stand, not over a motion</li>
+          <li>Routes: export_route_problem writes what a route's solve reads to a folder, and solve_route_problem solves it there without the project</li>
+          <li>Ask about this, in the viewport's menu, types what was clicked, its part and the place into the terminal, for you to finish and send</li>
+          <li>The selection says where it was clicked, for scripts and agents</li>
+          <li>Motion blur: render_still takes the poses of a shutter as sub_frames and blends them into one still</li>
+          <li>The camera's lens can be set, from 2 to 120 degrees, with set_camera fov_deg. Reset Lens in the View menu puts it back</li>
+          <li>render_still can also write the picture's light as a float map, with linear_path</li>
+          <li>For agents over MCP: every tool says whether it only reads</li>
+          <li>Refused remote calls are counted on this computer by method and kind, never with what they held. LOBOLE_NO_REFUSAL_TALLY=1 turns it off</li>
+          <li>Faster: a display pose that moves nothing near a route keeps the route's outline, and the check for repeated numbers reads each part once</li>
+          <li>Fixed: a placement whose part is missing from the project is reported by check_model</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-22">
       <description>
         <p>Parts placed by their holes, openings and cuts made in the assembly, and springs that settle under load. Loads read from the mechanism, bolts checked for what they carry, and motion measured as clearances and swept volumes. Light that bounces between surfaces in the path-traced still.</p>
