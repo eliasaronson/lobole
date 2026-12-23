@@ -306,6 +306,8 @@ add_executable(designer_tests
     test_size_fit.cpp
     test_blend_threads.cpp
     test_blend_check.cpp
+    blend_exists.cpp
+    test_blend_exists.cpp
     test_blend_fit_sweep.cpp
     test_blend_fit_rim.cpp
     test_faceselector.cpp
@@ -2983,6 +2985,24 @@ foreach(k RANGE ${KERNEL_CASES_LAST})
   set_tests_properties(kernel_cases_full_${k} PROPERTIES
                        LABELS "slow;kernel_cases" TIMEOUT 3000)
 endforeach()
+
+# The blend scoreboard (docs/modeling/README.md#the-blend-scoreboard): a
+# fixed sample of Fillets on the kernel cases', the action matrix's and
+# NIST's bodies, each held to tests/blend_scoreboard/accepted.json. Minutes
+# over eight processes, so only under a configuration:
+#   tools/ctest -C blend_scoreboard -L blend_scoreboard
+add_test(NAME blend_scoreboard_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/blend_scoreboard.py
+                 self-test)
+set_tests_properties(blend_scoreboard_selftest PROPERTIES TIMEOUT 60)
+if(NOT WIN32)
+  add_test(NAME blend_scoreboard CONFIGURATIONS blend_scoreboard
+           COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/blend_scoreboard.py run
+                   ${CMAKE_BINARY_DIR})
+  set_tests_properties(blend_scoreboard PROPERTIES
+                       LABELS "slow;blend_scoreboard" TIMEOUT 3000
+                       PROCESSORS 8)
+endif()
 
 # Every test finds the lobole Python package (python/lobole/) without
 # editing sys.path, on the stock-Ubuntu CI image as in the nix shell (which

@@ -626,7 +626,9 @@ the headless suite (`-LE gui`, the slow tests included), the GUI suite, the
 python GUI smokes (`-L pygui`) and the STEP corpus (`-C step_corpus`) --
 those four, not the other configured suites (the big generators, the action matrix, every reader-fuzz case, the
 kernel cases, the FEM reference cases), which a merge runs when its paths
-reach them and a release always. It runs only on main's own checkout, and
+reach them and a release always, and not the [blend
+scoreboard](../modeling/README.md#the-blend-scoreboard), which is run by hand
+after a change to blends. It runs only on main's own checkout, and
 holds `build/.merge.lock` for the whole run, so no merge lands between its
 build and its suites and the commit it records is the one it tested. It
 keeps the whole log under

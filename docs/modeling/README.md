@@ -2895,6 +2895,104 @@ acted on (`tests/fixtures/occ/shell-floor-between-walls.brep`,
 `chamfer-open-end.brep`): each is refused, and where a size fits its
 result is valid, loose-free and opens no gap.
 
+## The rolling-ball check
+
+`blend::Check` (`src/core/blend/BlendCheck.{h,cpp}`) says whether a built
+Fillet of radius r is where a ball of radius r, rolling on both faces of
+each edge, puts it: `exact`, `off` with the worst departure and its place,
+or `not_checked` with why. It reads the input solid, the edges (tangent
+chains included), r and the result, so it judges any builder alike. No
+feature runs it; [the blend scoreboard](#the-blend-scoreboard) does.
+
+- **Which faces are the blend's**: those whose surface is no input face's.
+  A flat spline patch that lies on an input plane or quadric is that face's
+  piece (the builder closes a wall that way where a round's end uncovers a
+  corner of it).
+- **An analytic blend face** (cylinder, torus, sphere) is held by its
+  parameters: its tube radius is r and its centres lie r from both
+  supports, to 1e-9 of the coordinates' size. The closed-form cases of
+  `tests/test_blend_check.cpp` measure under 1e-13 mm.
+- **Any other blend face** is held at a 9 x 9 grid inside it and at points
+  along its boundary: the centre, r along the face's normal, lies r from
+  each support's surface, extended, to the larger of 1e-6 mm and 1e-6 r, and
+  the curvature across the spine is 1/r to that tolerance over r. A sample
+  whose centre has no square foot on a support is left out; a face with more
+  left out than held is `not_checked`.
+- **A contact edge** is tangent to 1e-4 rad at nine stations.
+- **A corner patch** that is not the ball stopped on three faces has no one
+  shape: it is held to tangency with each neighbour and to lying outside the
+  ball, and the verdict carries `g1_only`.
+- **A ball larger than the round, bore or hollow it would roll inside**
+  touches nothing there, so a result over such an edge is `not_checked`
+  where its faces fit no edge.
+
+**What it finds in OpenCASCADE's results.** Along a straight edge, or a
+circle square to its supports, a round is exact. Along any other curve it
+is not a rolling ball's: see
+[known bugs](../known-bugs.md#a-round-along-a-slanted-or-curved-edge-is-not-the-balls).
+
+## The blend scoreboard
+
+`tools/blend_scoreboard.py` builds Fillets on real bodies and counts how
+many build, how many of those the [rolling-ball
+check](#the-rolling-ball-check) calls exact, and how many fail where a blend
+exists (**the target pool**). It is a configured suite,
+`tools/ctest -C blend_scoreboard -L blend_scoreboard`; its self-test is in
+the headless one.
+
+**Three sources**, each exported as BREPs by the build under test:
+
+- `kernel`: the [kernel cases'](#kernel-cases) bodies before their first
+  blend, with the case's radius and edges (`export-breps` writes them beside
+  each body as `.fillet`). Another kernel's answer says a blend exists, or
+  that it is refused.
+- `matrix`: the [action matrix's](#action-matrix) corpus, one of each
+  byte-identical body. Every sharp edge alone at 0.1, 0.25, 0.5 and 0.9 of
+  its least bound (`fit::BlendBounds`), and each ordered pair that shares a
+  vertex as two Fillets, r and then 2r.
+- `nist`: [NIST's STEP files](../interchange/README.md#the-step-corpus-as-a-test)
+  from the cache of `tools/step-bakeoff.py`, one file for each of the eleven
+  designs (the archive holds each in up to four). Every sharp edge as above, and all
+  at once at nine sizes from 0.1 % to 2 % of the diagonal. Without the
+  files the source is left out and said.
+
+**A row** is one build by the Fillet feature itself, its size search
+switched off, in a process of its own (`[.blend_score]` in
+`tests/test_blend_fit_sweep.cpp`). Its outcome is `built` with the check's
+verdict, or what stopped it (`FilletFeature::stoppedBy`): `bound`, `edges`
+(refused as the builder collects them), `builder`, `fault`, `invalid`,
+`gap`, `volume`, or `crash`. A build that uses 10 CPU seconds is ended and
+is `stopped`, which is not a failure: it is in no pool. `no_first` and
+`no_edge` are pairs whose first round failed or took the second edge.
+
+**Whether a blend exists** is worked out without a blend builder
+(`tests/blend_exists.{h,cpp}`), in closed form and only for planes and
+cylinders: the ball is rolled along each edge; both its feet must stay
+inside their faces, the ends must land on the end's face, and no other
+edge, blend or part of the solid may stand in what the blend takes. `no` is
+said only of an edge alone whose ball is larger than the cylinder it would
+roll inside. Everything else is `unknown`, never counted in the pool. The
+same walk names the **class**: supports, convexity, kind, and what stops
+the closed form (`overflow`, `meet`, `end-crowded`, `unpicked-tangent`...).
+Known answers both ways are in `tests/test_blend_exists.cpp`.
+
+**So the pool of `matrix` and `nist` holds only what the closed form can
+decide**, planes and cylinders that nothing overflows. What fails outside
+it is counted as `unknown`, by class; only `kernel` has rows of other
+classes known to exist.
+
+**The rows are held.** `tests/blend_scoreboard/accepted.json` has one line a
+row; a row that moves fails, and `bless` rewrites them, refusing a worse one
+without `--because`. A default run takes a fixed sample of the edge sets, by
+a hash of each one's key (`SAMPLE`), to stay within a few minutes; `--full`
+takes them all (about an hour). One edge set
+in three, with all its sizes, is `held_out` by another hash: a rule is
+tuned on the `tune` rows and judged on those. `compare` sets two runs'
+`--out` files side by side, `replay` builds one row again and keeps its
+bodies. What a full run
+found is in [the plan for a second blend
+builder](../plans/blend-solver.md#the-gate-and-what-it-measured).
+
 ## Kernel calls build on a copy of the cached body
 
 The body a feature acts on is the previous feature's cached result, which
@@ -4364,6 +4462,10 @@ Small cases at a coincidence, a tangency or a limit, with answers worked
 out by hand, are the [kernel cases](#kernel-cases)
 (`tools/kernel_cases.py`, `kernel_cases_ladder` in the headless suite and
 `tools/ctest -C kernel_cases -L kernel_cases` for all of them).
+
+The [blend scoreboard](#the-blend-scoreboard)
+(`tools/ctest -C blend_scoreboard -L blend_scoreboard`) counts what Fillets
+build, how exactly, and what they miss.
 
 Whole parts are checked by the [reference parts](reference-parts.md)
 (`tests/reference_parts.py`, `tools/ctest -L reference`): each built over

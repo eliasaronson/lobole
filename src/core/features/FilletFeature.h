@@ -15,6 +15,22 @@
 
 enum class EdgeBlendOp { Fillet, Chamfer };
 
+// What stopped a blend at the size asked: a bound that refuses, the edges
+// (the builder took them into no contour), the builder reporting failure, a
+// fault inside it that was caught, or a result it called done and the
+// feature did not keep.
+enum class BlendStop {
+  None,
+  Bound,
+  Edges,
+  Builder,
+  Fault,
+  Invalid,
+  Gap,
+  Volume
+};
+const char* BlendStopName(BlendStop s); // "bound", "edges", ...; "" for None
+
 // Rounds (fillet) or bevels (chamfer) edges of one body, referenced by stable
 // ElementRefs (modeling M7 / toponaming T5): each ref names an edge in the
 // element map of the body produced by ref.featureId, so the blend follows
@@ -92,6 +108,12 @@ public:
   // a feature that stays broken does not search again. Derived, never
   // serialized; restored by CopyDerivedState with the rest of the object.
   fit::Memo fitMemo;
+
+  // What stopped the build at the size asked, by kind, where the last
+  // Execute failed (the error is its sentence): what the blend scoreboard
+  // counts (docs/modeling/README.md#the-blend-scoreboard). Derived like
+  // fitMemo, never serialized.
+  BlendStop stoppedBy = BlendStop::None;
 };
 
 // A mixed Fillet in two passes

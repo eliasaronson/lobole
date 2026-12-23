@@ -5,6 +5,7 @@
 #include "core/Measure.h" // InvalidReasons
 #include "core/MeasureBlend.h"
 
+#include "cad/OccSignals.h"
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 #include "core/HeavyBuild.h" // Cancelled
@@ -43,6 +44,28 @@ FilletFeature::FilletFeature(const std::string& name,
                              EdgeBlendOp op)
     : edges(std::move(edges)), op(op), radius(radius) {
   m_name = name;
+}
+
+const char* BlendStopName(BlendStop s) {
+  switch (s) {
+  case BlendStop::None:
+    return "";
+  case BlendStop::Bound:
+    return "bound";
+  case BlendStop::Edges:
+    return "edges";
+  case BlendStop::Builder:
+    return "builder";
+  case BlendStop::Fault:
+    return "fault";
+  case BlendStop::Invalid:
+    return "invalid";
+  case BlendStop::Gap:
+    return "gap";
+  case BlendStop::Volume:
+    return "volume";
+  }
+  return "";
 }
 
 namespace {
@@ -640,7 +663,9 @@ double FilletFeature::BuildCostS(const std::vector<Body>& input,
 }
 
 bool FilletFeature::Execute(RegenContext& ctx) {
+  stoppedBy = BlendStop::Edges; // until a build says otherwise
   if (edges.empty()) {
+    stoppedBy = BlendStop::None;
     return true; // previewing: no edges picked yet, nothing to do
   }
   const char* what = op == EdgeBlendOp::Chamfer ? "chamfer" : "fillet";
@@ -748,13 +773,16 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   // on with a body check_geometry called invalid, tools/fuzz.py), or valid
   // and of a volume no blend of the size reaches (the tee of two tubes at
   // R0.143 built 773 mm3 on).
+  BlendStop unkeptBy = BlendStop::None;
   const auto unkept = [&](const CADShape& built, double size) -> std::string {
+    unkeptBy = BlendStop::Invalid;
     if (const std::string bad = Measure::InvalidReasons(built); !bad.empty())
       return std::string(what) + " produced an invalid solid (" + bad + ")";
     // Valid to BRepCheck and wrong: a round ending where two faces meet
     // tangentially (a snap hook's flank on its root round) left a vertex
     // whose tolerance spans the end the builder could not make
     // (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
+    unkeptBy = BlendStop::Gap;
     if (const std::string gap = Measure::LooseGapLeft(base.shape, built);
         !gap.empty())
       return std::string(what) + " left a solid that crosses itself (" + gap +
@@ -768,6 +796,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
             Measure::ToleranceGrowth({base.shape}, {built});
         !grew.empty())
       return std::string(what) + " " + grew;
+    unkeptBy = BlendStop::Volume;
     return wrongVolume(built, size);
   };
   // One stage of a blend built in stages onto `out`: the first stage's edges
@@ -830,10 +859,14 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   std::string cause;
   if (past) {
     cause = past->why;
+    stoppedBy = BlendStop::Bound;
   } else {
+    const unsigned faults = occsig::FaultCount();
     result = blendAt(false, map, error, failure);
-    if (result.IsValid())
+    if (result.IsValid()) {
       cause = unkept(result, asked);
+      stoppedBy = unkeptBy;
+    }
     if (merges && (!result.IsValid() || !cause.empty())) {
       ElementMap merged;
       std::string err;
@@ -848,6 +881,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
         error = err.empty() ? error : err;
         failure = fail;
         cause = std::move(why);
+        stoppedBy = unkeptBy;
       }
     }
     if (!result.IsValid()) {
@@ -855,10 +889,14 @@ bool FilletFeature::Execute(RegenContext& ctx) {
       if (!failure.atBuild) {
         // The edges, not the size: no size would build.
         SetError(cause);
+        stoppedBy = BlendStop::Edges;
         LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());
         return false;
       }
+      stoppedBy = occsig::FaultCount() != faults ? BlendStop::Fault
+                                                 : BlendStop::Builder;
     } else if (cause.empty()) {
+      stoppedBy = BlendStop::None;
       body->shape = std::move(result);
       body->elementMap = std::move(map);
       // Built as the builder walks it: past a crease nobody picked, said
@@ -910,6 +948,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
             },
             [] { return heavy::Cancelled(); });
         if (tried.kept) {
+          stoppedBy = BlendStop::None;
           body->shape = std::move(out);
           body->elementMap = std::move(named);
           SetWarning(*tried.kept == PassOrder::ConvexFirst
