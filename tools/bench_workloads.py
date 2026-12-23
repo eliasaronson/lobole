@@ -21,6 +21,7 @@ docs/performance/README.md#the-workloads says why each one is here.
 """
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -1191,6 +1192,30 @@ def _route_solve_body(ctx):
                "a repeat solved to another run")
 
 
+def _route_propose_setup(ctx):
+    ctx.state["hose"] = _route_scenes().wall(ctx)[0]
+
+
+def _route_propose_body(ctx):
+    r = ctx.timed("propose", "propose_route",
+                  routes=[ctx.state["hose"]])["routes"][0]
+    ctx.note("solves", r["solves"])
+    ctx.expect(r["status"] == "clear" and len(r["vias_at_mm"]) <= 2,
+               f"{r['status']} through {len(r['vias_at_mm'])} vias")
+    at = r["vias_at_mm"]
+    ctx.expect(ctx.state.setdefault("at", at) == at,
+               "a repeat proposed other points")
+
+
+def _route_scenes():
+    spec = importlib.util.spec_from_file_location(
+        "route_problem_fixtures",
+        os.path.join(HERE, "route-problem-fixtures.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 # the table -----------------------------------------------------------------
 
 def _all():
@@ -1276,6 +1301,10 @@ def _all():
         "route/pegs", "solve_route_problem: eight hoses steered past pegs "
         "and a ninth that crosses one", "headless", _route_solve_body,
         estimate_s=ROUTE_PEGS_S, setup_s=0))
+    rows.append(Workload(
+        "route/propose-wall", "propose_route: via points through the one "
+        "hole of a wall", "headless", _route_propose_body,
+        _route_propose_setup, estimate_s=10, setup_s=1))
     rows += _mesh_rows()
     return rows
 
