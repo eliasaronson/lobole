@@ -1447,6 +1447,20 @@ struct ThroughLayerResult {
   double ghostLength = 0.0;
 };
 
+// Where a viewport click landed, kept on the item it selected
+// (docs/ui/selection.md#where-it-was-clicked). In the clicked part's OWN
+// frame, so a placement that moves takes it along. Read through
+// ui::ClickSpotOf, which answers nothing once the body is not the one
+// clicked.
+struct SelectionClick {
+  CADShape shape; // the body as it was clicked
+  size_t bodyIndex = 0;
+  std::vector<uint64_t> path; // the leaf below the occurrence, if any
+  ElementRef element;         // face or edge under the pointer; unset on a cut
+  glm::dvec3 point{0.0};
+  std::optional<glm::dvec3> normal; // unset on an edge and on a cut
+};
+
 struct SelectionItem {
   enum class Kind : uint8_t {
     Face,
@@ -1519,6 +1533,10 @@ struct SelectionItem {
   // real. Not part of operator==: it is where the pick HAPPENED, and the
   // same face picked twice is the same selection.
   uint64_t jobPartId = 0;
+
+  // Where it was clicked; null for an item no viewport click made. Not part
+  // of operator== either: the same face clicked elsewhere is the same item.
+  std::shared_ptr<const SelectionClick> click;
 
   bool operator==(const SelectionItem& o) const {
     return kind == o.kind && id == o.id &&

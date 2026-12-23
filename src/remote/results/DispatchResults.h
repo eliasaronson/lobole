@@ -550,13 +550,37 @@ struct StateElement {
 };
 LOBOLE_RESULT(StateElement, feature_id, name)
 
+// Where the viewport was clicked, in the placed part's own frame: what an
+// edit of that part takes. `path` is the occurrences below the item's own;
+// `mirrored`: the frame is the part's opposite hand's.
+struct StateClickInPart {
+  uint64_t part_id;
+  std::optional<std::vector<uint64_t>> path;
+  std::array<double, 3> at_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<bool> mirrored;
+};
+LOBOLE_RESULT(StateClickInPart, part_id, path, at_mm, normal, mirrored)
+
+// Where the viewport was clicked, in the frame of the document in front
+// (docs/ui/selection.md#where-it-was-clicked). `element` is the face under
+// the pointer when the item names none; `in_part` on an assembly.
+struct StateClicked {
+  std::array<double, 3> at_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<StateElement> element;
+  std::optional<StateClickInPart> in_part;
+};
+LOBOLE_RESULT(StateClicked, at_mm, normal, element, in_part)
+
 struct StateSelectionItem {
   std::string kind;
   std::optional<uint64_t> id;
   std::optional<std::vector<uint64_t>> path;
   std::optional<StateElement> element;
+  std::optional<StateClicked> clicked;
 };
-LOBOLE_RESULT(StateSelectionItem, kind, id, path, element)
+LOBOLE_RESULT(StateSelectionItem, kind, id, path, element, clicked)
 
 struct GetStateAnswer {
   std::vector<StateBody> bodies;

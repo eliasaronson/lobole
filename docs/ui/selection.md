@@ -22,6 +22,7 @@ struct SelectionItem {
                        // SketchCurve: {sketch id, "g<entity id>"}
   // Connector only: snapElement(2) for an edge/corner snap, innerPath inside
   // a sub-assembly. jobPartId: which job part a pick on a CAM job tab hit.
+  // click: where a viewport click landed (below); null for every other item.
 };
 ```
 
@@ -37,9 +38,41 @@ lists). The sketch editor keeps its own entity selection
 for drag sessions and constraint argument order; the two meet at the tool
 session and prompt level ([tool-sessions.md](tool-sessions.md)).
 
-`get_state` reports the set as `selection_items` (`[{kind, id, element}]`).
+`get_state` reports the set as `selection_items` (`[{kind, id, path, element,
+clicked}]`).
 `select_face`, `select_feature`, `select_occurrence` and `select_mate` drive
 it.
+
+### Where it was clicked
+
+"Make this thicker" on a long face means one end of it, so an item a viewport
+click selected keeps where the click landed (`SelectionItem::click`), and
+`selection_items[].clicked` reports it:
+
+- **`at_mm` and `normal`** are in the frame of the document in front, which is
+  the one its RPCs take: the part's own on a part tab, the assembly's on an
+  assembly tab (the bodies as they lie on a simulation or a job tab: the
+  subject's frame, and the active setup's). They are on the exact surface,
+  not on its mesh, and the normal points out of the material.
+- **`element`** is the face under the pointer when the item names none: an
+  assembly click selects the whole occurrence, and a body has many faces.
+- **`in_part`** `{part_id, path?, at_mm, normal, mirrored?}`, on an assembly
+  tab, is the same spot in the placed part's own frame. Both are given because
+  an agent needs both: the assembly's for a placement, a cut or a measurement
+  there, the part's to edit the part. `path` is the occurrences below the
+  item's down to the part; `mirrored` says the frame is the opposite hand's
+  ([mirrored occurrences](../assemblies/README.md#mirrored-occurrences)).
+
+An edge has a point and no normal, and so has a click on a section's cut, which
+also names no element. An item made without a viewport click (a row in a list,
+an RPC) has no `clicked` at all.
+
+The click is stored in the part's own frame with the body's shape as it was,
+and `ui::ClickSpotOf` is the one way to read it. It answers nothing unless the
+body still has that shape, so an edit takes the point away at once, for a
+script asking in the same tick too, while the item itself stays selected by
+its name. A part that is moved takes the point with it, and an exploded view
+or a playback, which only draws the part elsewhere, does not change it.
 
 ## The pick pipeline
 

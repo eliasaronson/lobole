@@ -987,8 +987,9 @@ An organic body (a grip, a handle, a figure) is a mesh modeller's work:
 help('organic-shapes') says how to bring one in and cut its interfaces here.
 
 "This", "here", "the selected": read get_state's `selection` (and
-`selection_items`) BEFORE acting — that is what the user means. When it is
-empty, say so and ask; never guess which face or feature was meant.
+`selection_items`, whose `clicked` says where on it) BEFORE acting — that is
+what the user means. When it is empty, say so and ask; never guess which face
+or feature was meant.
 
 No display session of your own? Start `lobole --headless --remote 0` — no
 window or display server, and a real renderer started the first time

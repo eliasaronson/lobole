@@ -138,7 +138,73 @@ struct Candidate {
   // measure tool keeps (a point; the mesh has no faces to name).
   glm::vec3 hitPoint{0.0f};
   glm::vec3 hitNormal{0.0f}; // and the hit triangle's normal there
+  // What the ray met, for the click an item remembers (ClickOf): the mesh,
+  // and its face or edge.
+  uint32_t clickMesh = 0;
+  uint32_t clickIndex = 0;
+  bool clickOnEdge = false;
+  glm::vec3 clickPoint{0.0f};
+  bool clicked = false;
 };
+
+void NoteClick(Candidate& c, const RayHit& face) {
+  c.clicked = true;
+  c.clickMesh = face.meshId;
+  c.clickIndex = face.faceIndex;
+  c.clickPoint = face.point;
+}
+
+// The click candidate `c` leaves on its item: the pick on the mesh as drawn,
+// brought into the part's own frame and onto its exact surface. Null when
+// the item is not geometry, or what was drawn is not what the part is now.
+std::shared_ptr<const SelectionClick> ClickOf(AppState& state,
+                                              const Candidate& c) {
+  if (!c.clicked)
+    return nullptr;
+  const auto& meshes = state.gpu.documentMeshes;
+  const auto m = std::find_if(meshes.begin(), meshes.end(), [&](const auto& d) {
+    return d.meshId == c.clickMesh;
+  });
+  if (m == meshes.end())
+    return nullptr;
+  auto click = std::make_shared<SelectionClick>();
+  click->bodyIndex = m->bodyIndex;
+  click->path = m->innerPath;
+  click->point = glm::dvec3(c.clickPoint);
+  const std::vector<Body>* bodies = nullptr;
+  if (state.assembly) {
+    const Occurrence* occ = state.assembly->FindById(m->occurrenceId);
+    const Document* part = occ ? MeshPartDoc(state, *m, *occ) : nullptr;
+    if (part == nullptr)
+      return nullptr;
+    bodies = &part->GetBodies();
+    // As drawn: an exploded view and a playback move it from where it is.
+    const glm::dmat4 world = DrawnLeafWorld(
+        state, *occ, OccurrenceMatrix(*occ) * glm::dmat4(m->localXf),
+        m->innerPath);
+    click->point =
+        glm::dvec3(glm::inverse(world) * glm::dvec4(click->point, 1.0));
+  } else {
+    bodies = &ViewportBodies(state);
+  }
+  if (m->bodyIndex >= bodies->size())
+    return nullptr;
+  const Body& body = (*bodies)[m->bodyIndex];
+  click->shape = body.shape;
+  if (c.cap)
+    return click; // the cut is no face: a point, and nothing else
+  const int index = static_cast<int>(c.clickIndex);
+  if (const std::string* name = c.clickOnEdge
+                                    ? body.elementMap.EdgeNameOf(index)
+                                    : body.elementMap.NameOf(index))
+    click->element = {body.createdBy, *name};
+  if (const auto spot =
+          Measure::SpotOn(body, !c.clickOnEdge, index, click->point)) {
+    click->point = spot->point;
+    click->normal = spot->normal;
+  }
+  return click;
+}
 
 // Candidates under the cursor, best first, restricted to `kinds`. Edges
 // outrank the face they bound (PickEdge's angular tolerance only fires near
@@ -276,6 +342,7 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
           c.cap = face.cap;
           c.capPoint = face.point;
           c.capNormal = face.normal;
+          NoteClick(c, face);
           out.push_back(c);
           break;
         }
@@ -297,6 +364,11 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
         Candidate ec{
             {SelectionItem::Kind::Edge, 0, *ref}, edge.meshId, edge.edgeIndex};
         ec.hitPoint = edge.point; // which end a Frame's origin takes
+        ec.clicked = true;
+        ec.clickOnEdge = true;
+        ec.clickMesh = edge.meshId;
+        ec.clickIndex = edge.edgeIndex;
+        ec.clickPoint = edge.point;
         out.push_back(std::move(ec));
       }
     }
@@ -319,6 +391,7 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
             Candidate fc{std::move(item), face.meshId, face.faceIndex};
             fc.hitPoint = face.point;
             fc.hitNormal = face.normal;
+            NoteClick(fc, face);
             out.push_back(std::move(fc));
           }
         } else if (auto ref =
@@ -339,6 +412,7 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
           Candidate fc{std::move(item), face.meshId, face.faceIndex};
           fc.hitPoint = face.point;
           fc.hitNormal = face.normal;
+          NoteClick(fc, face);
           out.push_back(std::move(fc));
         }
       }
@@ -348,6 +422,7 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
           c.cap = face.cap;
           c.capPoint = face.point;
           c.capNormal = face.normal;
+          NoteClick(c, face);
           out.push_back(c);
         }
       }
@@ -716,6 +791,43 @@ bool ResolveEdgeItem(const AppState& state, const SelectionItem& item,
   return ResolveElementItem(state, item, /*edge=*/true, meshId, edgeIndex);
 }
 
+std::optional<ClickSpot> ClickSpotOf(AppState& state,
+                                     const SelectionItem& item) {
+  if (!item.click)
+    return std::nullopt;
+  const SelectionClick& click = *item.click;
+  const auto still = [&](const std::vector<Body>& bodies) {
+    return click.bodyIndex < bodies.size() &&
+                   bodies[click.bodyIndex].shape.SameGeometryAs(click.shape)
+               ? &bodies[click.bodyIndex]
+               : nullptr;
+  };
+  ClickSpot out;
+  out.element = click.element;
+  out.at = out.atInPart = click.point;
+  out.normal = out.normalInPart = click.normal;
+  if (!state.assembly) {
+    out.body = still(ViewportBodies(state));
+    return out.body ? std::optional(out) : std::nullopt;
+  }
+  for (const assembly::FlatInstance& leaf : FlattenActiveAssembly(state)) {
+    if (leaf.rootOccurrenceId != item.id || leaf.innerIds != click.path ||
+        leaf.part == nullptr)
+      continue;
+    out.body = still(leaf.part->GetBodies());
+    if (out.body == nullptr)
+      return std::nullopt;
+    out.partId = leaf.partId;
+    out.path = leaf.innerIds;
+    out.mirrored = leaf.mirrored;
+    out.at = glm::dvec3(leaf.world * glm::dvec4(click.point, 1.0));
+    if (click.normal) // a placement only turns and moves
+      out.normal = glm::dmat3(leaf.world) * *click.normal;
+    return out;
+  }
+  return std::nullopt;
+}
+
 const char* ArmedPrompt(AppState& state) {
   const auto armed = ActiveArmedContext(state);
   return armed ? armed->prompt : nullptr;
@@ -956,7 +1068,9 @@ void HandleSelectionInput(AppState& state, bool overViewport,
   }
 
   if (io.KeyCtrl) {
-    state.selection.Toggle(candidates.front().item); // multi-select
+    SelectionItem item = candidates.front().item;
+    item.click = ClickOf(state, candidates.front());
+    state.selection.Toggle(item); // multi-select
     state.pick.cycle = 0;
   } else {
     // Same-spot repeat cycles the stacked candidates (edge → face → body,
@@ -964,8 +1078,8 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     state.pick.cycle =
         samePos ? (state.pick.cycle + 1) % static_cast<int>(candidates.size())
                 : 0;
-    const SelectionItem& chosen =
-        candidates[static_cast<size_t>(state.pick.cycle)].item;
+    const Candidate& taken = candidates[static_cast<size_t>(state.pick.cycle)];
+    const SelectionItem& chosen = taken.item;
     if (chosen.kind == SelectionItem::Kind::Occurrence &&
         !chosen.innerPath.empty()) {
       clearRefFrames();
@@ -976,6 +1090,10 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     } else {
       state.selection.Replace(chosen);
     }
+    if (const auto it = std::find(state.selection.items.begin(),
+                                  state.selection.items.end(), chosen);
+        it != state.selection.items.end())
+      it->click = ClickOf(state, taken);
   }
 
   // Shift+click: also align the camera to the picked face (the pre-U1 Ctrl

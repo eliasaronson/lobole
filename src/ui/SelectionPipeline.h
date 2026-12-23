@@ -51,6 +51,29 @@ bool ResolveFaceItem(const AppState& state, const SelectionItem& item,
 bool ResolveEdgeItem(const AppState& state, const SelectionItem& item,
                      uint32_t& meshId, uint32_t& edgeIndex);
 
+// Where an item was clicked (docs/ui/selection.md#where-it-was-clicked), as
+// the document in front stands now.
+struct ClickSpot {
+  // In the frame of the document in front: a part's own, or an assembly's.
+  glm::dvec3 at{0.0};
+  std::optional<glm::dvec3> normal; // unset on an edge and on a section's cut
+  // The face or edge under the pointer, unset on a section's cut.
+  ElementRef element;
+  // On an assembly: the placed part clicked, the occurrences below the item's
+  // own down to it, and the same spot in that part's own frame.
+  uint64_t partId = 0; // 0 = not an assembly
+  std::vector<uint64_t> path;
+  bool mirrored = false; // that frame is the part's opposite hand's
+  glm::dvec3 atInPart{0.0};
+  std::optional<glm::dvec3> normalInPart;
+  // The body clicked. Valid until the document changes.
+  const Body* body = nullptr;
+};
+// nullopt for an item no viewport click made, and once the body clicked is
+// gone or has another shape.
+[[nodiscard]] std::optional<ClickSpot> ClickSpotOf(AppState& state,
+                                                   const SelectionItem& item);
+
 // What is selected -- the questions the app asks about the selection set.
 //
 // Split out of ui/AppActions.h, which declared 170 functions across every

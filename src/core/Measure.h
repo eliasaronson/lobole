@@ -112,6 +112,18 @@ std::optional<double> DistanceToElementAt(const Body& body, bool face,
                                           int index, const glm::dvec3& point,
                                           double cutoff);
 
+// The point of the face / edge at that index nearest `point`, and for a face
+// its outward unit normal there. What a pick on the MESH means on the
+// geometry: a facet of a cylinder lies inside it and faces another way.
+// nullopt when the index does not resolve; no normal where the surface has
+// none (a cone's tip).
+struct Spot {
+  glm::dvec3 point{0.0};
+  std::optional<glm::dvec3> normal;
+};
+std::optional<Spot> SpotOn(const Body& body, bool face, int index,
+                           const glm::dvec3& point);
+
 // A point ON a face, as far inside it as a sampling finds, and its distance
 // to the face's boundary (list_elements' `inside_point` and `inset_mm`). The
 // centroid is not that point: an annulus's lies in its hole and an L's off

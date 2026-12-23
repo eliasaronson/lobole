@@ -48,6 +48,7 @@
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Face.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -83,6 +84,7 @@
 #include <Precision.hxx>
 #include <ShapeAnalysis_Edge.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
+#include <ShapeAnalysis_Surface.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Datum3D.hxx>
@@ -383,6 +385,44 @@ std::optional<double> DistanceToElementAt(const Body& body, bool face,
     LOG_ERROR("Measure element distance failed: {}",
               e.GetMessageString() ? e.GetMessageString()
                                    : "OpenCASCADE failure");
+    return std::nullopt;
+  }
+}
+
+std::optional<Spot> SpotOn(const Body& body, bool face, int index,
+                           const glm::dvec3& point) {
+  if (body.shape.GetShape().IsNull())
+    return std::nullopt;
+  const TopoDS_Shape s = face ? FaceAt(body.shape.GetShape(), index)
+                              : EdgeAt(body.shape.GetShape(), index);
+  if (s.IsNull())
+    return std::nullopt;
+  try {
+    const TopoDS_Vertex v =
+        BRepBuilderAPI_MakeVertex(gp_Pnt(point.x, point.y, point.z));
+    BRepExtrema_DistShapeShape dist(v, s, Extrema_ExtFlag_MIN);
+    if (!dist.IsDone() || dist.NbSolution() < 1)
+      return std::nullopt;
+    const gp_Pnt on = dist.PointOnShape2(1);
+    Spot out;
+    out.point = {on.X(), on.Y(), on.Z()};
+    if (!face)
+      return out;
+    const TopoDS_Face& f = TopoDS::Face(s);
+    ShapeAnalysis_Surface surface(BRep_Tool::Surface(f));
+    const gp_Pnt2d uv = surface.ValueOfUV(on, Precision::Confusion());
+    gp_Pnt at;
+    gp_Vec n;
+    BRepGProp_Face(f).Normal(uv.X(), uv.Y(), at, n); // turned outward
+    if (n.Magnitude() > gp::Resolution()) {
+      n.Normalize();
+      out.normal = glm::dvec3(n.X(), n.Y(), n.Z());
+    }
+    return out;
+  } catch (const Standard_Failure& e) {
+    LOG_ERROR("Measure spot failed: {}", e.GetMessageString()
+                                             ? e.GetMessageString()
+                                             : "OpenCASCADE failure");
     return std::nullopt;
   }
 }

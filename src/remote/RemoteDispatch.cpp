@@ -856,7 +856,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
     {"get_state",
      "Full snapshot: features (with errors), bodies (volume_mm3, solids, the "
      "bbox measured off the surfaces, as mass_properties'), "
-     "selection, camera (its `distance` in mm; on a --headless instance "
+     "selection (`selection_items[].clicked`: where the person clicked it), "
+     "camera (its `distance` in mm; on a --headless instance "
      "an open's exact fit waits for the first look, and until then the "
      "camera says `fit_pending: true` and omits distance, position and "
      "target), undo/redo, rollback, regen summary. `part` (a slot "
@@ -3185,6 +3186,26 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
            it.element.featureId != 0))
         entry.element =
             remote::StateElement{it.element.featureId, it.element.name};
+      if (const auto spot = ui::ClickSpotOf(state, it)) {
+        remote::StateClicked& c = entry.clicked.emplace();
+        c.at_mm = remote::Xyz(spot->at);
+        if (spot->normal)
+          c.normal = remote::Xyz(*spot->normal);
+        if (!entry.element && !spot->element.name.empty())
+          c.element =
+              remote::StateElement{spot->element.featureId, spot->element.name};
+        if (spot->partId != 0) {
+          remote::StateClickInPart& in = c.in_part.emplace();
+          in.part_id = spot->partId;
+          if (!spot->path.empty())
+            in.path = spot->path;
+          in.at_mm = remote::Xyz(spot->atInPart);
+          if (spot->normalInPart)
+            in.normal = remote::Xyz(*spot->normalInPart);
+          if (spot->mirrored)
+            in.mirrored = true;
+        }
+      }
     }
     out.selected_feature = ui::SelectedFeatureIndexOrMinus1(state);
     // `fov` (VERTICAL, degrees) and `aspect` are here so a caller can
