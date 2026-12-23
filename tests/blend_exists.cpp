@@ -983,11 +983,13 @@ Decision Decide(const TopoDS_Shape& shape, const std::vector<int>& picked,
         else
           addCorner({v, {mine[0], blended[0]}, rest[0]});
         if (n <= 3)
-          for (const int e : s.EdgesAt(v))
-            for (const int f : *s.FacesOf(e))
+          for (const int e : s.EdgesAt(v)) {
+            const auto two = s.FacesOf(e);
+            for (const int f : *two)
               if (BRepAdaptor_Surface(s.Face(f), false).GetType() !=
                   GeomAbs_Plane)
                 no("corner-curved", "blends meet off three planes");
+          }
         // Two blends each end where one alone would: on the third face.
         if (n == 3 || rest.size() != 1)
           continue;
@@ -1003,8 +1005,9 @@ Decision Decide(const TopoDS_Shape& shape, const std::vector<int>& picked,
         continue;
       }
       int face = -1, edgeA = -1, edgeB = -1;
-      for (const int e : rest)
-        for (const int f : *s.FacesOf(e)) {
+      for (const int e : rest) {
+        const auto two = s.FacesOf(e);
+        for (const int f : *two) {
           if (f == run->faceA)
             edgeA = e;
           else if (f == run->faceB)
@@ -1012,6 +1015,7 @@ Decision Decide(const TopoDS_Shape& shape, const std::vector<int>& picked,
           else
             face = f;
         }
+      }
       if (face < 0 || edgeA < 0 || edgeB < 0 || edgeA == edgeB) {
         no("end-crowded", "an end's vertex has other than three faces");
         continue;

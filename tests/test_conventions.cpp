@@ -3056,6 +3056,7 @@ TEST_CASE("no range-for iterates into a temporary through a call",
   // read freed memory: five requirement tests found no row, and the reader
   // cases crashed in `expect.value("counts", ...).items()`. A MEMBER of
   // the temporary (`f().rows`) is fine: that extends it in every standard.
+  // `*f()` is the same, where f() returns a shared_ptr or an optional.
   // Name the result first. The accessors listed return a reference into
   // something that outlives the loop, so are not the temporary.
   static const std::set<std::string> intoNamed = {"GetBodies", "GetMates",
@@ -3084,6 +3085,14 @@ TEST_CASE("no range-for iterates into a temporary through a call",
       if (depth != 0 || colon == std::string::npos)
         continue;
       const std::string range = code.substr(colon + 1, i - 1 - colon - 1);
+      // What a call's result points to: `*name(...)`, whole.
+      static const std::regex pointed(
+          R"(^\s*\*\s*[A-Za-z_][\w:.]*(->[\w:.]+)*\s*\(([^()]|\([^()]*\))*\)\s*$)");
+      if (std::regex_match(range, pointed))
+        hits->push_back(
+            std::to_string(std::count(code.begin(), code.begin() + from, '\n') +
+                           1) +
+            ": " + range);
       // name(...) followed by an accessor that returns into its result.
       static const std::regex into(
           R"(([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]|\([^()]*\))*\)\s*(\.|->)\s*(at|value|items|front|back)\s*\(|([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]|\([^()]*\))*\)\s*\[)");
@@ -3105,10 +3114,15 @@ TEST_CASE("no range-for iterates into a temporary through a call",
   check("for (const json& r : Call(\"x\", y).at(\"rows\")) {}\n"
         "for (const auto& c : Scan(p).conflicts) {}\n"
         "for (const Body& b : doc.GetBodies()[0].names) {}\n"
-        "for (int i = 0; i < f().at(0); ++i) {}\n",
+        "for (int i = 0; i < f().at(0); ++i) {}\n"
+        "for (const int f : *s.FacesOf(e)) {}\n"
+        "for (const auto& b : *f->Snapshot()) {}\n"
+        "for (const auto& b : *swept) {}\n",
         &probe);
-  REQUIRE(probe.size() == 1);
+  REQUIRE(probe.size() == 3);
   CHECK(probe[0].rfind("1: ", 0) == 0);
+  CHECK(probe[1].rfind("5: ", 0) == 0);
+  CHECK(probe[2].rfind("6: ", 0) == 0);
 
   std::vector<std::string> offenders;
   for (const char* dir : {"src", "tests"})

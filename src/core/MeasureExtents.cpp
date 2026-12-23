@@ -343,7 +343,8 @@ std::vector<glm::dvec3> PointsOf(const std::vector<BoxPiece>& pieces) {
       for (const glm::dvec3& q : p.body->mesh->positions)
         out.push_back(glm::dvec3(p.world * glm::dvec4(q, 1.0)));
     } else if (!p.body->shape.GetShape().IsNull()) {
-      for (const glm::dvec3& q : *BrepPoints(*p.body))
+      const auto points = BrepPoints(*p.body);
+      for (const glm::dvec3& q : *points)
         out.push_back(glm::dvec3(p.world * glm::dvec4(q, 1.0)));
     }
   }

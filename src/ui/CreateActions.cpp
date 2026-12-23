@@ -619,9 +619,9 @@ void CreateSweptVolume(AppState& state) {
   // The clearance: the part's print gap a side, as a Cradle's, over the
   // swept bodies' size; else none, the swept surface itself.
   const auto& print = state.document->PrintProcess();
-  if (print && f->Snapshot()) {
+  if (const auto swept = f->Snapshot(); print && swept) {
     double basic = 0.0;
-    for (const motion::SweptBody& b : *f->Snapshot()) {
+    for (const motion::SweptBody& b : *swept) {
       glm::dvec3 lo, hi;
       b.mesh->Bounds(lo, hi);
       basic = std::max({basic, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
