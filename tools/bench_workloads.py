@@ -1172,6 +1172,25 @@ def _mesh_rows():
     return rows
 
 
+# routes --------------------------------------------------------------------
+
+# Written by tools/route-problem-fixtures.py.
+ROUTE_PROBLEMS = os.path.join(ROOT, "tests", "fixtures", "route_problems")
+ROUTE_PEGS_S = 2
+
+
+def _route_solve_body(ctx):
+    r = ctx.timed("solve", "solve_route_problem",
+                  path=os.path.join(ROUTE_PROBLEMS, "pegs"))
+    ctx.note("solve_ms", r["solve_ms"])
+    for run in r["routes"]:
+        bad = [c["name"] for c in run["checks"] if c["status"] == "fail"]
+        ctx.expect(not bad, f"{run['name']} does not hold {bad}")
+    digests = [run["digest"] for run in r["routes"]]
+    ctx.expect(ctx.state.setdefault("digests", digests) == digests,
+               "a repeat solved to another run")
+
+
 # the table -----------------------------------------------------------------
 
 def _all():
@@ -1253,6 +1272,10 @@ def _all():
         "fem/hook", "run_study (recompute) of the hook's study at its saved "
         "mesh", "headless", _fem_body, _fem_setup, fixture="hook",
         estimate_s=150))
+    rows.append(Workload(
+        "route/pegs", "solve_route_problem: eight hoses steered past pegs "
+        "and a ninth that crosses one", "headless", _route_solve_body,
+        estimate_s=ROUTE_PEGS_S, setup_s=0))
     rows += _mesh_rows()
     return rows
 

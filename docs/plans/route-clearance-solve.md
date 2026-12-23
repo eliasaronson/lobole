@@ -20,8 +20,10 @@ says which do not hold it). What remains is below.
   between the seat's side and the front TS duct at (287, -214, 312) (the
   firewall's FR4, where this plan had it, passes since the VCU moved 21 mm
   forward). Lowered 7 mm it met the seat (0.4).
-- **No bench workload** for the car's routes: the solve of a full build
-  and one suspension mate edit's re-solve are not timed by `tools/bench.py`.
+- **`tools/bench.py` times a small synthetic solve only** (`route/pegs`,
+  from [a problem as a file](../assemblies/routing.md#a-problem-as-a-file)):
+  not the car's full build, nor one suspension mate edit's re-solve. Which
+  routes an edit re-solves is the project's to say, not a problem file's.
 
 ## The shape of the fix
 

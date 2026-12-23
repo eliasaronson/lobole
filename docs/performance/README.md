@@ -123,6 +123,7 @@ what has regressed before or what a user waits on.
 | `motion/hinge-swing` | `run_motion_study {recompute}` of the hinge box's 0-180° swing | clean, as the saved result is |
 | `cam/chess-board` | `cam_toolpath` of every setup of the board's job | per-operation move counts equal to the fixture's |
 | `fem/hook` | `run_study {recompute}` at the saved mesh | the factor of safety within 1 % of the saved result's |
+| `route/pegs` | `solve_route_problem` of `tests/fixtures/route_problems/pegs`: eight hoses steered past pegs and a ninth that crosses one ([a problem as a file](../assemblies/routing.md#a-problem-as-a-file)) | every run holds its clearance; the same digests every repeat |
 | `mesh/import/figurine-<n>` | `import_step` of the metaball figure STL | one body |
 | `mesh/render-sync/figurine-<n>` | the first `screenshot` after the import, which projects it | a "… synced" line was logged |
 | `mesh/mass/sphere-<n>` | `mass_properties` of the noisy sphere | its volume within the fixture's analytic bound |
