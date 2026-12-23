@@ -1840,6 +1840,15 @@ set_tests_properties(render_bounce_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# A traced still's linear light (`linear_path`) and tools/still-noise.py, which
+# measures its noise (docs/rendering/still-render.md#measuring-noise).
+add_test(NAME still_noise_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/still_noise_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(still_noise_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # Brushing and clear coat, in the viewport and in a traced still
 # (docs/rendering/materials.md#finishes).
 add_test(NAME render_finish_smoke

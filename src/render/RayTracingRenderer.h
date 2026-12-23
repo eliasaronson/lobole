@@ -270,7 +270,10 @@ public:
   //                  submit + wait); call repeatedly until firstSample reaches
   //                  the total. Cheap to batch for progress/cancel.
   //   ReadbackStill -> divide by totalSamples, tone::ToDisplay
-  //                  (render/ToneCurve.h, the viewport's curve), write PNG.
+  //                  (render/ToneCurve.h, the viewport's curve), write PNG;
+  //                  with a `linearPath`, the mean itself beside it: scene
+  //                  light, no curve and no outlines, as a float PFM
+  //                  (docs/rendering/still-render.md#measuring-noise).
   //   EndStill    -> free the per-render resources.
   // A blurred still (docs/rendering/still-render.md#motion-blur) is one still
   // whose scene moves between its batches: AddStillOutlines at each stand,
@@ -283,7 +286,8 @@ public:
   bool AddStillOutlines();
   bool RenderBatch(uint32_t firstSample, uint32_t samplesInBatch);
   bool ReadbackStill(uint32_t totalSamples, const std::string& pngPath,
-                     std::string* error = nullptr);
+                     std::string* error = nullptr,
+                     const std::string& linearPath = {});
   void EndStill();
   bool IsStillActive() const { return m_stillActive; }
 

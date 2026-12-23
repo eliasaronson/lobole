@@ -1311,7 +1311,7 @@ renderer, and by looking at the pictures.
   instance with its renderer up: GPU pass timing, the captures, a
   deterministic traced PNG.
 - `render_quick_smoke`, `render_still_reach_smoke`, `render_glass_smoke`,
-  `render_furnace_smoke`, `render_bounce_smoke`
+  `render_furnace_smoke`, `render_bounce_smoke`, `still_noise_smoke`
   ([still-render.md](still-render.md#tests)); `render_finish_smoke`
   ([materials.md](materials.md#tests)).
 - `remote_smoke` — the windowed screenshot path, the idle throttle's RPC

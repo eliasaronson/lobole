@@ -3011,7 +3011,8 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
        "'viewport' (its default). sub_frames=[{pose, camera}, ...] is "
        "motion blur, the mean of those moments "
        "(docs/rendering/still-render.md#motion-blur). Optional path keeps "
-       "the PNG.")
+       "the PNG; linear_path (path only) writes the light before the tone "
+       "curve as a float .pfm, for measuring.")
 def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  supersample: int = 2, samples: int = 512, seed: int = 1,
                  bounces: int = 3, ground: bool | None = None,
@@ -3021,7 +3022,8 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  sun_azimuth_deg: float | None = None,
                  sun_elevation_deg: float | None = None,
                  fit: bool | None = None,
-                 sub_frames: list | None = None) -> Image:
+                 sub_frames: list | None = None,
+                 linear_path: str = "") -> Image:
     out = path or os.path.join(tempfile.gettempdir(), "lobole_mcp_still.png")
     # A backdrop or sun the caller GAVE goes to the app in either mode, so a
     # quick still asked for a sky is refused there rather than quietly drawn
@@ -3039,8 +3041,8 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
     else:
         r = _call("render_still", width=width, height=height, mode=mode,
                   samples=samples, seed=seed, bounces=bounces,
-                  outlines=outlines,
-                  path=out, **given)
+                  outlines=outlines, path=out,
+                  **_given(linear_path=linear_path or None), **given)
     if not r.get("ok"):
         raise RuntimeError("render failed: " + str(r.get("error", "unknown")))
     return Image(path=out)
@@ -3094,6 +3096,8 @@ _reference("add_simulation", "Make another simulation of a part or an "
           "tab, with no study. Every study of a simulation shares its "
           "participant table, so a second table is a second simulation: "
           "add_simulation {subject, name, participants}, then add_study "
+        if linear_path:  # the path tracer's, as the app will say
+            extra["linear_path"] = linear_path
           "{simulation: name}. Takes configuration, mesh_size_mm and "
           "participants as set_simulation does.")
 

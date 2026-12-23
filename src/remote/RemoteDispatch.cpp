@@ -987,10 +987,15 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "the camera are left as they were. A traced one shares `samples` out "
      "over them, rounded up to a multiple (the answer's `samples`); the "
      "answer adds `sub_frames`, their count, and `poses`, what "
-     "set_display_pose answers of each. Not beside `fit`.",
+     "set_display_pose answers of each. Not beside `fit`. `linear_path` "
+     "(path only) writes the picture in linear light as well -- before the "
+     "tone curve that cuts a speck off at white, without the outlines -- as a "
+     "32-bit float .pfm, for measuring "
+     "(docs/rendering/still-render.md#measuring-noise).",
      "backdrop?:string, bounces?:int, fit?:bool, ground?:bool, "
      "height?:int>=1, "
-     "line_weight?:number, mode?:string, outlines?:bool, path?:string, "
+     "line_weight?:number, linear_path?:string, mode?:string, outlines?:bool, "
+     "path?:string, "
      "samples?:int>=1, seed?:int, sub_frames?:object[], "
      "sun_azimuth_deg?:number, sun_elevation_deg?:number, supersample?:int>=1, "
      "width?:int>=1",
@@ -3256,7 +3261,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // parameters mean nothing here, and are refused rather than dropped: a
       // caller asking for 4096 samples of a raster image has the wrong idea
       // about what came back.
-      for (const char* k : {"samples", "seed", "bounces"})
+      for (const char* k : {"samples", "seed", "bounces", "linear_path"})
         if (p.contains(k))
           throw std::runtime_error(
               std::string("`") + k +
@@ -3444,6 +3449,20 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // itself, which is what it was before there was a choice; "sky" is the
     // procedural outdoor sky, which lights the model as well as backing it
     // (docs/rendering/still-render.md#the-sky).
+    // The same picture before the tone curve, for whoever measures it
+    // (docs/rendering/still-render.md#measuring-noise).
+    std::string linearPath;
+    if (p.contains("linear_path")) {
+      linearPath = p.at("linear_path").get<std::string>();
+      if (std::filesystem::path(linearPath).extension() != ".pfm")
+        throw std::runtime_error("linear_path is a .pfm file (32-bit float "
+                                 "rgb in linear light); got " +
+                                 p.at("linear_path").dump());
+      if (linearPath == path)
+        throw std::runtime_error("linear_path is a second file beside `path`'s "
+                                 "PNG; both name " +
+                                 linearPath);
+    }
     const std::string backdrop = p.value("backdrop", std::string("studio"));
     if (backdrop != "studio" && backdrop != "environment" &&
         backdrop != "sky") {
@@ -3510,7 +3529,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     std::string error, warning;
     bool ok = ui::RenderStillBlocking(
         state, width, height, samples, path, seed, ground, &error, &warning,
-        &background, outlines, bounces, shutter ? &*shutter : nullptr);
+        &background, outlines, bounces, shutter ? &*shutter : nullptr,
+        linearPath);
     remote::RenderStillAnswer result;
     result.ok = ok;
     result.path = path;
@@ -3537,6 +3557,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
   // Part-document domain modules (disjoint method sets; order doesn't matter).
   if (doc) {
+    if (!linearPath.empty())
+      result.linear_path = linearPath;
     if (auto r = remote::HandleModelingRpc(state, *doc, m, p))
       return *r;
   }

@@ -1300,7 +1300,8 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t samples, const std::string& path,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning, StillBackground* background,
-                         bool outlines, int bounces, Shutter* shutter) {
+                         bool outlines, int bounces, Shutter* shutter,
+                         const std::string& linearPath) {
   auto fail = [&](const std::string& m) {
     if (error)
       *error = m;
@@ -1373,7 +1374,7 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                "only (fit the view, then render again)";
 
   std::string rbError;
-  if (!state.rayTracer->ReadbackStill(total, path, &rbError))
+  if (!state.rayTracer->ReadbackStill(total, path, &rbError, linearPath))
     return fail(rbError.empty() ? "readback failed" : rbError);
   // Where a still's time goes, for a script rendering hundreds of them.
   const double all = ms(t0, Clock::now());

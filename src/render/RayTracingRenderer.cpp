@@ -14,6 +14,7 @@
 #include "render/PngEncode.h"
 #include "render/VulkanCommon.h"
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -1413,9 +1414,28 @@ bool RayTracingRenderer::AddStillOutlines() {
   return true;
 }
 
+namespace {
+// A portable float map: "PF", the size, a scale whose sign says
+// little-endian, then rgb floats, the BOTTOM row first.
+bool WritePfm(const std::string& path, const std::vector<float>& rgb,
+              size_t width, size_t height, std::string* error) {
+  static_assert(std::endian::native == std::endian::little);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << "PF\n" << width << " " << height << "\n-1.0\n";
+  for (size_t row = height; row-- > 0;)
+    out.write(reinterpret_cast<const char*>(rgb.data() + row * width * 3),
+              static_cast<std::streamsize>(width * 3 * sizeof(float)));
+  out.close();
+  if (!out && error)
+    *error = "could not write " + path;
+  return static_cast<bool>(out);
+}
+} // namespace
+
 bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
                                        const std::string& pngPath,
-                                       std::string* error) {
+                                       std::string* error,
+                                       const std::string& linearPath) {
   if (!m_stillActive) {
     if (error)
       *error = "no active still render";
@@ -1469,10 +1489,16 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
   const float invN = 1.0f / static_cast<float>(totalSamples);
   // Pixel by pixel, so rows of them go to the cores.
   const size_t width = m_stillWidth;
+  std::vector<float> linear(linearPath.empty() ? 0 : rgb.size());
   parallel::For(m_stillHeight, [&](size_t row) {
     for (size_t i = row * width; i < (row + 1) * width; ++i) {
       glm::vec3 c(src[i * 4 + 0], src[i * 4 + 1], src[i * 4 + 2]);
-      c *= invN;              // average the accumulated samples
+      c *= invN; // average the accumulated samples
+      if (!linear.empty()) {
+        linear[i * 3 + 0] = c.r;
+        linear[i * 3 + 1] = c.g;
+        linear[i * 3 + 2] = c.b;
+      }
       c = tone::ToDisplay(c); // the viewport's curve (render/ToneCurve.h)
       // Edges go on after tonemapping, so the line keeps the colour it was
       // asked for instead of being filmically rolled toward it.
@@ -1488,6 +1514,9 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
   vkFreeMemory(m_device, readMem, nullptr);
 
   const Clock::time_point tPixels = Clock::now();
+  if (!linear.empty() &&
+      !WritePfm(linearPath, linear, m_stillWidth, m_stillHeight, error))
+    return false;
   if (!png::Write(pngPath, rgb.data(), m_stillWidth, m_stillHeight, 3, error))
     return false;
   const auto ms = [](Clock::time_point a, Clock::time_point b) {

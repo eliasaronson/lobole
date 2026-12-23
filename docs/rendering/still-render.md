@@ -31,6 +31,7 @@ picture of the model at a chosen size, in one of two modes:
 | `outlines` | edges over the image, as the viewport draws them | true |
 | `supersample` | quick only: 1-4 | 2 |
 | `line_weight` | quick only: edge width in px of the output, 0.25-4 | the viewport's (1) |
+| `linear_path` | path only: also write the picture's light, before the tone curve and without outlines, as a 32-bit float `.pfm` ([measuring noise](#measuring-noise)) | none |
 | `sub_frames` | the picture is the mean of these moments, 1-256 of them ([motion blur](#motion-blur)) | none |
 
 In quick mode `backdrop` is `viewport` (the default: the viewport's own
@@ -40,7 +41,7 @@ otherwise), and the sun's two place the sky's sun as in path mode
 
 An unknown `mode` or `backdrop` is refused naming the accepted values
 (quick names its two, and calls `studio` and `environment` the path
-tracer's). `samples` and `seed` are **refused** in quick mode rather than
+tracer's). `samples`, `seed`, `bounces` and `linear_path` are **refused** in quick mode rather than
 ignored, and `line_weight` in path mode. A sun parameter with any backdrop but `sky` is refused, as is an
 elevation outside (0, 90]. A path reply names its `backdrop`; a sky reply
 also carries the `sun` it was lit by, `{azimuth_deg, elevation_deg}`,
@@ -612,6 +613,60 @@ so lines are anti-aliased at any resolution:
 The still's radiance and G-buffer readbacks use host-cached memory
 (`vkutil::CreateReadbackBuffer`), as screenshots do.
 
+## Measuring noise
+
+`tools/still-noise.py` puts a number on a traced still's noise, so a change to
+a clamp, to the sampling or to a denoiser is judged by a figure:
+
+    tools/nix-run 'python3 tools/still-noise.py'                  # this build
+    tools/nix-run 'python3 tools/still-noise.py --against OTHER'  # two builds
+
+It renders one view of a small scene (matte walls, a polished steel cylinder,
+a glossy ball; `--project` takes a project instead) and compares each still
+with a **reference** of the same view by the same build at 16384 samples and
+other seeds. It reads the light itself (`linear_path`: the mean radiance, a
+float PFM), since a PNG has been through the tone curve, which cuts a speck
+off at white. Each figure is an error in luminance as a percentage of the
+reference's mean:
+
+- **rms** over the whole picture; **bright**, the same over its brightest
+  tenth, where clamps and highlights show; **speck**, the error one pixel in a
+  thousand exceeds, which a mean hides.
+- **At equal samples** (`--samples`, 16, 64 and 256): is a sample better?
+- **At equal time** (`--seconds`, 1): as many samples as fit in the time are
+  rendered and measured. A sampler that halves the error and triples the cost
+  wins the first row and loses this one. The time is the whole call's, as the
+  caller waits it, and is only worth reading on a quiet machine (it says when
+  the machine is busy).
+
+640x400 on an RTX 4060 Laptop, about 20 seconds in all:
+
+| samples | seconds | rms % | bright % | speck % |
+|---|---|---|---|---|
+| 16 | 0.05 | 12.6 | 17.7 | 74 |
+| 64 | 0.09 | 6.1 | 8.6 | 34 |
+| 256 | 0.30 | 3.0 | 4.2 | 17 |
+| 898, as many as fit in 1 s | 1.01 | 1.6 | 2.3 | 9 |
+| the reference itself, 16384 | | 0.4 | 0.5 | 2 |
+
+What it does **not** show:
+
+- **Bias.** The reference is made by the same build, so light a clamp takes
+  away is missing from both and the error reads as zero. With `--against` the
+  two builds' references are compared as well, and that line is the one to
+  read first: less noise beside a darker converged picture is light lost. It
+  still says only that they differ, not which is right;
+  `render_furnace_smoke` is the check on the energy.
+- **What an eye sees.** An even grain and a few blotches can have one rms, and
+  noise in the dark is more visible than its share of the light. Look at the
+  pictures too. A denoiser's smear is an error like any other here.
+- **Other scenes.** It is one view, without glass or a sky; a change aimed at
+  those needs a `--project` that has them. A backdrop without noise dilutes
+  rms by its share of the frame, so figures compare between builds on one
+  view, never between views.
+- **Less than the reference's own noise**, which it prints and warns about
+  when it is more than a third of an error measured.
+
 ## Tests
 
 - `tests/render_quick_smoke.py` — on a `--headless` instance: a quick
@@ -650,6 +705,12 @@ The still's radiance and G-buffer readbacks use host-cached memory
   bounce, less each time; red walls tint it; outlines and bytes hold still; a
   sectioned cavity is lit as the same half modelled; `bounces` refused out of
   range and in quick mode.
+- `tests/still_noise_smoke.py` — `linear_path` is the PNG before the tone
+  curve, the same file for the same seed, refused where it means nothing; and
+  `tools/still-noise.py`'s error falls as the samples rise
+  ([measuring noise](#measuring-noise)).
+- `tests/render_lens_smoke.py` — a still through another
+  [lens](README.md#the-lens).
 - `tests/test_ibl.cpp` — the table draws each cell as often as it says.
 - `tests/render_finish_smoke.py` — a brushed steel cylinder under the studio at
   64 samples has little noise against the same still at 4096.

@@ -241,13 +241,16 @@ std::string PathTracerRefusal(const AppState& state);
 // `shutter` (optional): the still is the mean of its sub-frames in the
 // scene's light, SharedSamples(samples, its count) samples in all
 // (docs/rendering/still-render.md#motion-blur).
+// `linearPath` (optional): where the picture's scene light goes as well
+// (RayTracingRenderer::ReadbackStill).
 bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t samples, const std::string& path,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning = nullptr,
                          StillBackground* background = nullptr,
                          bool outlines = true, int bounces = 3,
-                         Shutter* shutter = nullptr);
+                         Shutter* shutter = nullptr,
+                         const std::string& linearPath = {});
 // The samples a blurred still takes: `samples` shared evenly by its
 // sub-frames, rounded up so each gathers as much light as the next.
 constexpr uint32_t SharedSamples(uint32_t samples, size_t subFrames) {

@@ -1073,6 +1073,7 @@ struct RenderStillAnswer {
   bool ok;
   std::string path;
   uint64_t width;
+  std::optional<std::string> linear_path;
   uint64_t height;
   std::string error;
   std::optional<std::string> mode;
@@ -1088,9 +1089,9 @@ struct RenderStillAnswer {
   std::optional<std::vector<DisplayPoseShown>> poses;
   std::optional<std::vector<std::string>> warnings;
 };
-LOBOLE_RESULT(RenderStillAnswer, ok, path, width, height, error, mode,
-              supersample, outlines, seconds, line_weight, samples, bounces,
-              backdrop, sun, sub_frames, poses, warnings)
+LOBOLE_RESULT(RenderStillAnswer, ok, path, linear_path, width, height, error,
+              mode, supersample, outlines, seconds, line_weight, samples,
+              bounces, backdrop, sun, sub_frames, poses, warnings)
 
 // --- the captures, answered by the frame loop (RemoteSession.cpp) ------------
 
