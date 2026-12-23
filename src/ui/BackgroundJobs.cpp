@@ -93,12 +93,19 @@ void ReapBackgroundJobs(AppState& state) {
   const size_t had = state.backgroundJobs.size();
   for (size_t i = 0; i < had && i < state.backgroundJobs.size(); i++) {
     BackgroundJob& job = *state.backgroundJobs[i];
-    if (!BackgroundJobDone(job))
+    if (job.finishing || !BackgroundJobDone(job))
       continue;
     if (job.thread.joinable())
       job.thread.join();
-    if (job.finish && !job.finish(state))
-      continue; // asked to be called again next frame
+    if (job.finish) {
+      struct Finishing {
+        bool& on;
+        explicit Finishing(bool& b) : on(b) { on = true; }
+        ~Finishing() { on = false; }
+      } guard(job.finishing);
+      if (!job.finish(state))
+        continue; // asked to be called again next frame
+    }
     job.finish = nullptr;
     job.reaped = true;
     // How it ended, kept for a status asked by id after the end.
@@ -210,8 +217,8 @@ void JoinBackgroundJobs(AppState& state, const std::string& kind) {
   // left rather than joining the ones present now.
   for (;;) {
     BackgroundJob* job = FindBackgroundJob(state, kind);
-    if (job == nullptr)
-      return;
+    if (job == nullptr || job->finishing)
+      return; // none left, or called from its own finish
     if (job->thread.joinable())
       job->thread.join();
     else if (!job->done.load())

@@ -175,9 +175,6 @@ constexpr Code kCodes[] = {
     {"mated_apart", Severity::Note, kContact,
      "pieces are placed by a mate and touch nothing",
      "check that the gap is meant"},
-    {"loose_tolerance", Severity::Note, kGeometry,
-     "bodies carry a tolerance that reaches past its edge",
-     "check_geometry on the part names it; a boolean there may fail"},
     {"mass_doubtful", Severity::Note, kMass, "masses are known only in part",
      "bom's `warnings` has the sentence"},
     {"print_position", Severity::Note, kPrint,
@@ -1491,6 +1488,10 @@ void Review::WorkGeometry() {
     it.body = o.of->index[o.i];
     it.what = p.name + " / " + body.name;
     if (!o.report.valid) {
+      if (!o.report.loose.empty()) {
+        const glm::dvec3& at = o.report.loose.front().atMm;
+        it.at_mm = {at.x, at.y, at.z};
+      }
       std::string why;
       for (const std::string& r : o.report.reasons)
         why += (why.empty() ? ": " : ", ") + r;
@@ -1498,14 +1499,6 @@ void Review::WorkGeometry() {
             "body '" + body.name + "' in '" + p.name +
                 "' is not a valid solid" + why,
             it);
-    } else if (!o.report.loose.empty()) {
-      const Measure::LooseTolerance& l = o.report.loose.front();
-      it.at_mm = {l.atMm.x, l.atMm.y, l.atMm.z};
-      Found("loose_tolerance", p.name,
-            "body '" + body.name + "' in '" + p.name + "' has a tolerance of " +
-                Num(l.toleranceMm) + " mm that reaches a " + l.targetKind +
-                " it does not bound",
-            it, l.toleranceMm);
     }
   }
   Of(kGeometry).covered = BodyCount(todo.size() - left + scans) + " of " +

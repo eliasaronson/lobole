@@ -3638,6 +3638,42 @@ TEST_CASE("a background job is reaped by the loop, listed, and cancelled",
   CHECK(state.backgroundJobs.empty());
 }
 
+TEST_CASE("a job whose finish polls the registry is not finished inside itself",
+          "[actions][jobs]") {
+  // check_model's shape: its finish starts a study, and run_study reaps
+  // first. The job came back into its own finish, ended there and was freed
+  // under the call that was still running it.
+  ui::AppState state = MakeHeadlessState();
+  int calls = 0, inside = 0, other = 0;
+  bool running = false;
+  auto outer = std::make_unique<ui::BackgroundJob>();
+  outer->kind = "outer";
+  outer->done.store(true);
+  outer->finish = [&](ui::AppState& s) {
+    calls++;
+    inside += running ? 1 : 0;
+    running = true;
+    ui::ReapBackgroundJobs(s);
+    running = false;
+    return calls >= 2;
+  };
+  ui::StartBackgroundJob(state, std::move(outer));
+  auto next = std::make_unique<ui::BackgroundJob>();
+  next->kind = "other";
+  next->done.store(true);
+  next->finish = [&other](ui::AppState&) { return ++other > 0; };
+  ui::StartBackgroundJob(state, std::move(next));
+
+  ui::ReapBackgroundJobs(state);
+  CHECK(calls == 1);
+  CHECK(other == 1); // the others are reaped from inside
+  CHECK(ui::BackgroundJobRunning(state, "outer"));
+  ui::ReapBackgroundJobs(state);
+  CHECK(calls == 2);
+  CHECK(inside == 0);
+  CHECK(state.backgroundJobs.empty());
+}
+
 TEST_CASE("a fetch runs on the registry and reports through the loop",
           "[actions][jobs]") {
   // A3 phase 2: the sync job (fetch/push/clone) has no poll of its own any

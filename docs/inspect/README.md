@@ -2453,7 +2453,7 @@ digits (31.7 equals a variable on purpose far more often than 8 does).
 | `feature_not_built` | error | a heavy feature still builds, or its build was cancelled |
 | `expression_failed` | error | a rule's or a tolerance's expression does not evaluate, so its last good value stands |
 | `part_missing` | error | a placement names a part that is not in the project |
-| `geometry_invalid` | error | a body is not a valid solid, or a mesh body's triangles do not make a surface |
+| `geometry_invalid` | error | a body is not a valid solid (a tolerance that reaches geometry it does not bound included), or a mesh body's triangles do not make a surface |
 | `placement_failed` | error | an attachment or a flexible placement could not be resolved |
 | `mate_unsolved` | error | a mate does not close |
 | `joint_apart` | error | the faces a weld, a bond or a clip joins do not meet |
@@ -2474,7 +2474,6 @@ digits (31.7 equals a variable on purpose far more often than 8 does).
 | `floating_body` | note | a part's own bodies do not touch each other |
 | `near_miss` | note | a piece touches nothing and stops within a millimetre of a neighbour |
 | `mated_apart` | note | a piece is placed by a mate and is near nothing |
-| `loose_tolerance` | note | a vertex or an edge has a tolerance that reaches geometry it does not bound |
 | `mass_doubtful` | note | a mass is known, and something about it is not (no printed mass, an old result) |
 | `print_position` | note | a printed part is modelled where it is used, off the bed, so how it lies was not judged |
 | `literal_dimension` | note | a typed number equals a variable in scope |

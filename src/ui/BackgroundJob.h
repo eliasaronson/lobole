@@ -59,6 +59,9 @@ struct BackgroundJob {
   // next frame — which is how a sliced main-thread tail (ImportJob's
   // materialize) fits without a second mechanism.
   std::function<bool(AppState&)> finish;
+  // Set while `finish` runs: one that polls the registry itself, through an
+  // RPC handler it calls, does not run it again inside itself.
+  bool finishing = false;
   bool reaped = false; // finish returned true; dropped at the end of the poll
 
   BackgroundJob() = default;

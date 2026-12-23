@@ -43,7 +43,9 @@ push completes with the History panel closed, and a solve lands after leaving
 Simulation mode. A `finish` may start a successor (that is how a queue of
 passes advances), so the reap walks only the entries that existed when it
 began. The RPC handlers may also call `ReapBackgroundJobs`, because a handler
-must apply a finished result before it answers a question about it.
+must apply a finished result before it answers a question about it. One
+that a `finish` calls (`check_model` starting a study) reaps the other jobs
+and leaves the one whose `finish` is running alone.
 
 `tests/test_conventions.cpp`, "a background job is polled by the loop, never
 by a panel", fails if any file under `src/ui` other than `BackgroundJobs.cpp`

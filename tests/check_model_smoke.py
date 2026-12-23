@@ -24,8 +24,11 @@
 
 Usage: check_model_smoke.py <path-to-designer-binary>
 """
+import glob
+import json
 import os
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -237,6 +240,49 @@ def part_faults(d, work, order):
     expect("'Taken' in 'Copy'" in f["message"], f)
 
 
+    # A tolerance wider than the plate is thick: its corner reaches the face
+    # it does not bound.
+    d.call("new_project")
+    box(d, (0, 0, 0), (10, 10, 1), "Plate")
+    path = os.path.join(work, "loose.brep")
+    d.call("export_brep", body=0, path=path)
+    with open(path) as f:
+        text = f.read()
+    expect("Ve\n1e-07\n" in text, "the BREP writer's vertex block")
+    with open(path, "w") as f:
+        f.write(text.replace("Ve\n1e-07\n", "Ve\n1.5\n", 1))
+    d.call("new_project")
+    d.call("import_step", path=path)
+    f = find(d.call("check_model"), "geometry_invalid")
+    expect("a tolerance of 1.5 mm" in f["message"] and
+           "at_mm" in f["items"][0], f)
+
+    # A printed part whose table cannot weigh it as printed: its solid mass
+    # is known.
+    d.call("new_project")
+    block(d, "Print", (10, 10, 10))
+    d.call("set_print_process", process="fdm", material="pla")
+    r = d.call("check_model")
+    f = find(r, "mass_doubtful")
+    expect(f["severity"] == "note" and "no printed mass" in f["message"], f)
+    expect("mass_unknown" not in codes(r), codes(r))
+
+    # A rule's expression that no longer gives a radius the sheet takes.
+    d.call("new_project")
+    d.call("add_part", name="Tray")
+    d.call("set_variable", name="r_bend", expression="3")
+    d.call("set_sheet_metal_rules", material="aluminum_6061_t6",
+           gauge="1.5mm", bend_radius_mm_expr="r_bend")
+    box(d, (0, 0, 0), (20, 20, 1.5), "Blank")
+    expect("expression_failed" not in codes(d.call("check_model")), "3 mm")
+    d.call("set_variable", name="r_bend", expression="1")
+    r = d.call("check_model")
+    f = find(r, "expression_failed")
+    expect(f["severity"] == "error" and
+           "sheet-metal rules in 'Tray'" in f["message"], f)
+    in_order(r, order)
+
+
 def assembly_faults(d, work, order):
     d.call("new_project")
     block(d, "Base", (40, 40, 10))
@@ -388,6 +434,64 @@ def not_held(d, order):
     expect(c["status"] == "found", c)
 
 
+def placements(d, work, order):
+    """A seat whose face is gone, a screw that joins nothing, a placement of
+    a part the project does not have."""
+    d.call("new_project")
+    block(d, "Plate", (40, 40, 10))
+    hole = cylinder(d, (20, 20, 0), "z", 2.25, 10, "Hole", mode="cut")["id"]
+    block(d, "Peg", (5, 5, 5))
+    d.call("add_assembly", name="Seated")
+    plate = place(d, "Plate", (0, 0, 0), fixed=True)
+    peg = place(d, "Peg", (20, 20, 10))
+    d.call("attach_occurrence", occurrence=peg, to=plate, seat="hole")
+    screw = d.call("add_fastener", standard="iso4762", size="M4", length=8,
+                   position=[20.0, 20.0, 10.0])
+    r = d.call("check_model", ground=[plate])
+    expect("placement_failed" not in codes(r), codes(r))
+    f = find(r, "hold_refused")
+    expect(f["severity"] == "warning" and "holds nothing" in f["message"] and
+           "'ISO 4762 M4x8'" in f["message"], (f, screw))
+    in_order(r, order)
+    d.call("set_active_part", part="Plate")
+    d.call("delete_feature", feature_id=hole)
+    d.call("set_active_part", part="Seated")
+    r = d.call("check_model")
+    f = find(r, "placement_failed")
+    expect("'Peg' could not be attached" in f["message"] and
+           f["items"][0]["occurrence"] == peg, f)
+    in_order(r, order)
+
+    # delete_part refuses a placed part, so only a file edited outside the
+    # app can say this.
+    d.call("new_project")
+    block(d, "Base")
+    block(d, "Lost")
+    d.call("add_assembly", name="Short")
+    place(d, "Base", (0, 0, 0), fixed=True)
+    gone = place(d, "Lost", (0, 0, 10))
+    path = os.path.join(work, "short")
+    d.call("save_project", path=path)
+    lost = next(p["id"] for p in d.call("list_parts")["parts"]
+                if p["name"] == "Lost")
+    file = glob.glob(os.path.join(path, "assemblies", "Short", "occurrences",
+                                  f"{gone}-*.json"))[0]
+    with open(file) as f:
+        row = json.load(f)
+    keys = [k for k, v in row.items() if "part" in k.lower() and v == lost]
+    expect(len(keys) == 1, f"the placement names its part: {row}")
+    row[keys[0]] = 999
+    with open(file, "w") as f:
+        json.dump(row, f)
+    d.call("open_project", path=path)
+    d.call("set_active_part", part="Short")
+    r = d.call("check_model")
+    f = find(r, "part_missing")
+    expect(f["severity"] == "error" and
+           f["items"][0]["occurrence"] == gone, f)
+    in_order(r, order)
+
+
 def routes(d, work, order):
     """A hose bent tighter than it goes. Asked for from another tab after
     the project opened, before its routes are solved, it is not passed."""
@@ -411,6 +515,17 @@ def routes(d, work, order):
              if f["code"] in ("route_problem", "route_failed"))
     expect("'Hose'" in f["message"] and "route_id" in f["items"][0], f)
     in_order(r, order)
+    # The fitting it ends on goes.
+    d.call("set_active_part", part="port b")
+    d.call("delete_feature",
+           feature_id=d.call("get_state")["features"][0]["id"])
+    d.call("set_active_part", part="Hosed")
+    f = find(d.call("check_model"), "route_failed")
+    expect(f["severity"] == "error" and "does not solve" in f["message"], f)
+    d.call("set_active_part", part="port b")
+    d.call("undo")
+    d.call("set_active_part", part="Hosed")
+    expect("route_failed" not in codes(d.call("check_model")), "it is back")
     path = os.path.join(work, "hosed")
     d.call("set_active_part", part="port a")
     d.call("save_project", path=path)
@@ -487,6 +602,24 @@ def slow_ones(d):
     d.call("set_active_part", part="Arm")
     c = check(d.call("check_model"), "studies")
     expect(c["status"] == "not_checked" and "'Bend' not run" in c["why"], c)
+    # `run` starts it and waits for it: one that has no load says why.
+    study = d.call("list_studies")["studies"][0]["id"]
+    c = check(d.call("check_model", run=["studies"]), "studies")
+    expect(c["status"] == "not_checked" and
+           ("did not run: " in c["why"] or "failed: " in c["why"]), c)
+    arm = d.call("list_elements")["bodies"][0]
+    face = {tuple(f["normal"]): {"feature_id": arm["created_by"],
+                                 "element": f["name"]} for f in arm["faces"]}
+    d.call("add_load", study=study, type="fixed", face=face[(-1, 0, 0)])
+    d.call("add_load", study=study, type="force", face=face[(1, 0, 0)],
+           magnitude=10.0, direction=[0, 0, -1])
+    d.call("set_active_part", part="Arm")
+    c = check(d.call("check_model", run=["studies"]), "studies")
+    expect(c["status"] == "passed" and
+           c["covered"].startswith("1 current result of 1"), c)
+    expect(not d.call("background_jobs")["jobs"], "nothing left running")
+    expect(check(d.call("check_model"), "studies")["status"] == "passed",
+           "the result it kept")
 
     # A screw in the air.
     d.call("set_active_part", part="Swing")
@@ -560,6 +693,44 @@ def cancel_check(binary):
         expect("cancelled" in out.get("error", ""), out)
 
 
+def unbuilt(binary, work):
+    """A heavy feature whose build was cancelled as the project opened."""
+    env = dict(os.environ, LOBOLE_TEST_HEAVY_FORCE="1",
+               LOBOLE_TEST_HEAVY_DELAY_MS="4000")
+    path = os.path.join(work, "heavy.lob")
+    with launch(binary) as app:
+        d = app.client
+        d.call("new_project")
+        body = block(d, "Plug", (40, 30, 20))
+        cylinder(d, (20, 15, -1), "z", 5, 22, "Bore", mode="cut")
+        bore = d.call("query_geometry", element_type="face",
+                      on_point=[25, 15, 10], max_distance=0.05,
+                      max_results=5)["matches"][0]["element"]
+        d.call("add_feature", feature={
+            "type": "DeleteFace", "name": "Fill", "body_id": body,
+            "faces": [{"feature_id": body, "element": bore}]})
+        d.call("save_project", path=path)
+    # Rebuilt, not read back: the kept geometry goes.
+    for kept in glob.glob(os.path.join(path, "parts", "*", "geometry")):
+        shutil.rmtree(kept)
+    with launch(binary, env=env) as app:
+        d = app.client
+        opening = threading.Thread(
+            target=lambda: Client.wait_for(app.port).call("open_project",
+                                                          path=path))
+        opening.start()
+        until = time.monotonic() + 20
+        while time.monotonic() < until and not any(
+                j["kind"] == "feature"
+                for j in d.call("background_jobs")["jobs"]):
+            time.sleep(0.02)
+        d.call("cancel_background_job", kind="feature")
+        opening.join(30)
+        f = find(d.call("check_model", part="Plug"), "feature_not_built")
+        expect(f["severity"] == "error" and
+               "'Fill' in 'Plug' is not built (cancelled)" in f["message"], f)
+
+
 def main():
     order = source_codes()
     expect(len(order) > 20, "the source's table is read")
@@ -573,12 +744,14 @@ def main():
         part_faults(d, work, order)
         assembly_faults(d, work, order)
         not_held(d, order)
+        placements(d, work, order)
         routes(d, work, order)
         grouped(d)
         slow_ones(d)
         reads_only(d, app, work)
         refusals(d)
     cancel_check(sys.argv[1])
+    unbuilt(sys.argv[1], work)
     print("check_model_smoke: OK")
 
 
