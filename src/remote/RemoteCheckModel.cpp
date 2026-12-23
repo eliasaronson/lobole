@@ -556,14 +556,8 @@ void Review::PlanAssembly(ui::AppState& state, const AssemblyDocument& top) {
             std::pair{s ? state.parts[*s].name : std::string("(gone)"), at});
       }
     }
-    if (inst.part == nullptr) {
-      CheckModelItem it;
-      it.what = inst.path;
-      it.occurrence = RefOf(ChainOf(inst));
-      Found("part_missing", inst.path,
-            "'" + inst.path + "' places a part that is not in the project", it);
+    if (inst.part == nullptr)
       continue;
-    }
     if (inst.part->IsReference()) {
       references.insert(inst.partId);
       continue;
@@ -925,6 +919,19 @@ void Review::ReadMates(ui::AppState& state, uint64_t docId, const Chain& prefix,
       Found("placement_failed", where + "/" + o.name,
             "'" + o.name + "'" + where + " " + what + ": " + why, it);
     };
+    // Read here, off the placements: the flattened tree leaves such a one out.
+    if (!ui::SlotIndexById(state, o.partId)) {
+      CheckModelItem it = item(o.name);
+      it.occurrence = below(o.id);
+      Found("part_missing", where + "/" + o.name,
+            "'" + o.name + "'" + where + " places " +
+                (o.refKind == OccurrenceRef::Assembly ? "an assembly"
+                                                      : "a part") +
+                " that is not in the project (id " + std::to_string(o.partId) +
+                ")",
+            it);
+      continue;
+    }
     if (!o.attachError.empty())
       failed("could not be attached", o.attachError);
     for (const InnerError& e : o.innerErrors)

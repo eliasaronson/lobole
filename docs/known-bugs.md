@@ -450,6 +450,20 @@ or solved off the frame, without writing them
   virtual device alone is at fault, report `supported: false` when a
   frame's timestamps do not advance.
 
+## Assemblies
+
+### A placement whose part is not in the project is left out without a word
+
+- **Symptom:** a project file whose assembly names a part the project does
+  not hold (edited or merged outside the app; `delete_part` refuses a placed
+  part) opens with no warning, and the placement is missing from the picture,
+  the BOM and its mass. Only `check_model` reports it (`part_missing`).
+- **Cause:** `assembly::Flatten` skips such a placement, so the BOM's own
+  "references a missing part" is never reached.
+- **Where:** `src/core/AssemblySolve.cpp` (`FlattenInto`), `src/ui/Bom.cpp`.
+- **Likely fix:** say it where the project is opened, and give the BOM the
+  placements the walk left out.
+
 ## Headless suite
 
 ### `study_reopen_smoke` once took 13 minutes in a stock Ubuntu container
