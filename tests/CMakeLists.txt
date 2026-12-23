@@ -116,6 +116,7 @@ add_executable(designer_tests
     test_thread_stack.cpp
     test_rpc_contract.cpp
     test_rpc_results.cpp
+    test_refusal_log.cpp
     test_rpc_errors.cpp
     test_method_find.cpp
     test_screen_space_mapping.cpp
@@ -1902,6 +1903,13 @@ add_test(NAME watchdog_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/watchdog_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(watchdog_smoke PROPERTIES TIMEOUT 120)
+
+# What callers get refused is logged and counted, by method and kind alone
+# (docs/scripting/rpc.md#what-gets-refused).
+add_test(NAME refusal_log_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/refusal_log_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(refusal_log_smoke PROPERTIES TIMEOUT 120)
 
 # A crash leaves a report the next start collects: a real SIGSEGV, a kill -9,
 # a clean quit and an uncaught exception, in a scratch state dir

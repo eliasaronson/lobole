@@ -33,6 +33,7 @@
 #include "imgui_te_internal.h" // TestsAll, for --gui-test-shuffle
 #endif
 #include "core/Parallel.h"
+#include "remote/RefusalLog.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteServer.h"
 #include "render/Camera.h"
@@ -1352,7 +1353,9 @@ void printUsage(const char* programName) {
                "loader looks); none reports\n"
                "                       the failure instead\n"
                "  LOBOLE_NO_DIALOG=1   Never show a native message box (tests, "
-               "CI)\n";
+               "CI)\n"
+               "  LOBOLE_NO_REFUSAL_TALLY=1  Do not count refused remote calls "
+               "(tests)\n";
 }
 
 struct CommandLineArgs {
@@ -2427,6 +2430,7 @@ int main(int argc, char** argv) {
   // nearest (app/StartupReport.h).
   bool safeModeFromEnv = false;
   bool validate = false;
+  bool noRefusalTally = false;
   {
     const auto env = [](const char* name) {
       const char* v = std::getenv(name);
@@ -2441,6 +2445,9 @@ int main(int argc, char** argv) {
                                     &safeModeFromEnv, &error) ||
         !startup::ZeroOneFromString("LOBOLE_NO_DIALOG", env("LOBOLE_NO_DIALOG"),
                                     &noDialog, &error) ||
+        !startup::ZeroOneFromString("LOBOLE_NO_REFUSAL_TALLY",
+                                    env("LOBOLE_NO_REFUSAL_TALLY"),
+                                    &noRefusalTally, &error) ||
         !startup::ZeroOneFromString("LOBOLE_VK_VALIDATE",
                                     env("LOBOLE_VK_VALIDATE"), &validate,
                                     &error) ||
@@ -2548,6 +2555,10 @@ int main(int argc, char** argv) {
   const char* sessionMode = args.runGuiTests ? "gui-tests"
                             : args.headless  ? "headless"
                                              : "windowed";
+  // Which remote calls get refused, by method and kind; a test's are refused
+  // on purpose (docs/scripting/rpc.md#what-gets-refused).
+  if (!args.runGuiTests && !noRefusalTally)
+    remote::refusals::KeepTally(RuntimePaths::UserStateDir());
   struct SessionEnd {
     ~SessionEnd() { crash::EndSession(); } // a clean exit leaves no marker
   } sessionEnd;

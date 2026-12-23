@@ -561,6 +561,8 @@ def main():
     # and this script runs from a checkout, whose client only reads from such
     # an instance (docs/scripting/README.md#the-instance-registry).
     os.environ["LOBOLE_DRIVE_ANY_INSTANCE"] = "1"
+    # What it refuses is refused on purpose.
+    os.environ["LOBOLE_NO_REFUSAL_TALLY"] = "1"
 
     if args.version and args.cmd:
         out = subprocess.run(args.cmd + ["--version"], capture_output=True,

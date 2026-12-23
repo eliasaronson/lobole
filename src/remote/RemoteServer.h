@@ -199,8 +199,11 @@ private:
   void Send(uint64_t connection, const nlohmann::json& message);
   void Respond(uint64_t connection, const nlohmann::json& id,
                const nlohmann::json& result);
+  // A call of `method` refused: the one way an error leaves, so that every
+  // refusal is counted (remote/RefusalLog.h).
   void RespondError(uint64_t connection, const nlohmann::json& id,
-                    const std::string& error);
+                    const std::string& method, const std::string& error,
+                    const nlohmann::json& diagnostic = {});
   // Respond, after holding `result` to `method`'s returns row
   // (remote/ReturnsCheck.h): the one way a call's answer leaves.
   void RespondAnswer(const std::string& method, uint64_t connection,

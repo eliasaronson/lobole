@@ -106,6 +106,10 @@ os.environ.setdefault("LOBOLE_REMOTE_STRICT", "1")
 # calls and a parked answer included, whatever client asked
 # (docs/scripting/rpc.md#the-server-checks-its-answers).
 os.environ.setdefault("LOBOLE_STRICT_RETURNS", "1")
+# ...and counts none of the calls it refuses: a test refuses on purpose, and
+# the tally is of what callers stumble on
+# (docs/scripting/rpc.md#what-gets-refused).
+os.environ.setdefault("LOBOLE_NO_REFUSAL_TALLY", "1")
 # Every app a smoke launches audits the link gates: a part handed to another
 # document with a stale following link it never brought up to date aborts
 # the app, naming it (docs/modeling/derived.md#nothing-may-miss-a-gate).

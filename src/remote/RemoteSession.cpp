@@ -28,6 +28,7 @@
 #include "core/io/Serialization.h"
 #include "core/io/Settings.h"
 #include "core/sketch/SketchSolver.h"
+#include "remote/RefusalLog.h"
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteConfigurations.h"
@@ -316,6 +317,7 @@ void RemoteServer::Stop() {
     return;
   m_running = false;
   remote::returns::FlushLog();
+  remote::refusals::Flush();
   if (m_port != 0) {
     remote::WithdrawInstance(
         m_port); // a crash leaves it; readers check the pid
@@ -404,8 +406,8 @@ void RemoteServer::ClientThread(int client, uint64_t connection) {
         request.method = msg.value("method", "");
         request.params = msg.value("params", json::object());
       } catch (const std::exception& e) {
-        Send(connection,
-             {{"id", nullptr}, {"error", std::string("parse: ") + e.what()}});
+        RespondError(connection, nullptr, {},
+                     std::string("parse: ") + e.what());
         continue;
       }
       {
@@ -550,17 +552,21 @@ void RemoteServer::RespondAnswer(const std::string& method, uint64_t connection,
                                  const json& id, const json& result) {
   if (remote::returns::Active())
     if (auto drift = remote::returns::Check(method, result)) {
-      Send(connection, {{"id", id},
-                        {"error", drift->what()},
-                        {"diagnostic", drift->diagnostic}});
+      RespondError(connection, id, method, drift->what(), drift->diagnostic);
       return;
     }
   Respond(connection, id, result);
 }
 
 void RemoteServer::RespondError(uint64_t connection, const json& id,
-                                const std::string& error) {
-  Send(connection, {{"id", id}, {"error", error}});
+                                const std::string& method,
+                                const std::string& error,
+                                const json& diagnostic) {
+  NoteRefusal(method, diagnostic, error);
+  json message{{"id", id}, {"error", error}};
+  if (!diagnostic.is_null())
+    message["diagnostic"] = diagnostic;
+  Send(connection, message);
 }
 
 // ---------------------------------------------------------------------------
@@ -621,7 +627,7 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
   if (m_sheet.active) {
     // A sheet tile: progress (and the final response) belong to the pump.
     if (!ok) {
-      RespondError(m_sheet.connection, m_sheet.id,
+      RespondError(m_sheet.connection, m_sheet.id, "render_sheet",
                    "render_sheet capture failed: " + error);
       for (const std::string& tile : m_sheet.tilePaths)
         std::filesystem::remove(tile);
@@ -653,6 +659,6 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
     RespondAnswer("screenshot", m_screenshotConnection, m_screenshotId,
                   remote::Answer(resp));
   } else {
-    RespondError(m_screenshotConnection, m_screenshotId, error);
+    RespondError(m_screenshotConnection, m_screenshotId, "screenshot", error);
   }
 }

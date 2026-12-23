@@ -346,6 +346,8 @@ Headless, on the default `ctest -LE gui` path:
 - `mcp_formats_gate`, `mcp_autostart_smoke`, `workflow_claims_smoke`,
   `agent_examples_smoke` — the MCP server, the claims its workflow prompt
   makes and the worked examples it hands out ([mcp.md](mcp.md)).
+- `refusal_log_smoke` — a refused call is one log line and one count, holding
+  nothing the caller wrote ([rpc.md](rpc.md#what-gets-refused)).
 - `client_transport_smoke` — a timeout, a loss mid-call and a stale socket
   say what is safe, and nothing is sent twice ([sdk.md](sdk.md#errors)).
 - `python_package_compiles` — every module of the package compiles;

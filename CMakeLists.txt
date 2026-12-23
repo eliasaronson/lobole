@@ -402,6 +402,8 @@ set(core_sources
     # What a refusal was caused by (internal or deliberate), and the
     # non-finite numbers an answer holds.
     src/remote/RpcErrors.cpp
+    # Which calls get refused, and why: a kind, never a value.
+    src/remote/RefusalLog.cpp
     src/core/io/Checkpoints.cpp
     src/core/io/GitVault.cpp
     src/core/io/ProjectMerge.cpp

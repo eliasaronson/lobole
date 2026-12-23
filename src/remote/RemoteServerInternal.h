@@ -51,6 +51,11 @@ std::string UnknownParamError(const std::string& method,
 // called import_step. The same sentence for a call and for describe/help.
 std::string UnknownMethodError(const std::string& method);
 
+// A refused call of `method`, for the log and the tally
+// (remote/RefusalLog.h; docs/scripting/rpc.md#what-gets-refused).
+void NoteRefusal(const std::string& method, const nlohmann::json& diagnostic,
+                 const std::string& message);
+
 // The refusal for params `method`'s describe row does not take -- a key it
 // does not list, or params that are not an object -- or nullopt when they are
 // fine (or the method is unknown, or takes a free-form spec). Checked BEFORE

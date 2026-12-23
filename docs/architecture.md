@@ -1032,7 +1032,8 @@ call that asked, remembered for the session,
   then it names both failures.
 - **The environment is refused, not guessed**: `LOBOLE_RENDERER`
   (`software|hardware`), `LOBOLE_SOFTWARE_DRIVER` (a driver manifest or
-  `none`), `LOBOLE_SAFE_MODE` and `LOBOLE_NO_DIALOG` (`0|1`),
+  `none`), `LOBOLE_SAFE_MODE`, `LOBOLE_NO_DIALOG` and
+  `LOBOLE_NO_REFUSAL_TALLY` (`0|1`),
   and `LOBOLE_FAULT` (`device_create`, `swapchain`, `rebuild` (a device
   rebuild in place fails on every rung: the backstop), `software_restart`
   (the software restart fails on every rung); the start faults apply to the

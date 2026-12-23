@@ -727,6 +727,33 @@ escapes a handler becomes "OpenCASCADE error: …", also `internal`, instead of
 terminating the process. `papercuts_smoke` pins the shape of
 representative refusals; when you improve one, pin it there.
 
+### What gets refused
+
+Every refusal leaves by `RemoteServer::RespondError`, which logs one line,
+`rpc refused: <method> <kind>`, and counts it (`src/remote/RefusalLog.h`). The
+kind is the diagnostic's `code` ([structured errors](#structured-errors)), or
+one of a fixed list of words the sentence is sorted into (`not_found`,
+`bad_value`, `wrong_tab`, …; `refused` when none fits). A batch stopped by a
+call counts under that call's method, not under `batch`.
+
+The count goes to `refusals.tsv` in the state directory, which outlives the
+session logs, and **`tools/refusals.py`** ranks it: what callers stumble on in
+ordinary work, by method, by kind, over the last days. It does not see a call
+that was accepted and did the wrong thing.
+
+- It holds a day, a method's name, a kind and a count, and nothing a caller
+  wrote: no parameter, path, name or sentence. A method the app does not have
+  is `(unknown)`, a line that is not JSON `(unparsed)`.
+- A test refuses on purpose: `--gui-tests` counts nothing, and neither does an
+  instance started with `LOBOLE_NO_REFUSAL_TALLY=1`, which
+  `tests/smoke_app.py` sets. The log line is written either way.
+- Several instances share the file. Each count is appended under a lock that is
+  tried, never waited for; one that finds it held, or cannot write, is kept in
+  memory for the next refusal or the server's stop. Past 256 KB the file is
+  summed and its oldest days dropped.
+
+`test_refusal_log.cpp` and `refusal_log_smoke` hold this.
+
 ### A refused call changes nothing
 
 An error means nothing happened. A caller told "refused" fixes the call and

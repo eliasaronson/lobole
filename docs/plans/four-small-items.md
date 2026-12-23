@@ -17,7 +17,7 @@ lost with their session.
   in memory for the next one. Past 256 KB the file is folded, then its oldest
   days dropped. No failure reaches the caller.
 - Only `main` turns the tally on, never under `--gui-tests`, and
-  `LOBOLE_REFUSAL_TALLY=0` (which `tests/smoke_app.py` sets) turns it off.
+  `LOBOLE_NO_REFUSAL_TALLY=1` (which `tests/smoke_app.py` sets) turns it off.
 - `tools/refusals.py` ranks it.
 - Verified by `tests/test_refusal_log.cpp` and `tests/refusal_log_smoke.py`.
 

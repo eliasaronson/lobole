@@ -7,6 +7,7 @@
 #include "remote/ElementQuery.h"
 #include "remote/FeatureReports.h"
 #include "remote/InspectionContracts.h"
+#include "remote/RefusalLog.h"
 #include "remote/RemoteCatalog.h"
 #include "remote/RemoteServer.h"
 #include "remote/results/ProjectResults.h"
@@ -4513,6 +4514,7 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
       // the rollback below never ran. A handler that fell over carries
       // `internal` in its diagnostic (remote/RpcErrors.h).
       const remote::CaughtError caught = remote::DescribeCurrentException(sub);
+      NoteRefusal(sub, caught.diagnostic, caught.message);
       json failure{{"call", i + 1}, {"method", sub}, {"error", caught.message}};
       if (!caught.diagnostic.is_null())
         failure["diagnostic"] = caught.diagnostic;
@@ -4657,6 +4659,19 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
   // why.
   out.expect = std::move(expectAnswer);
   return out;
+}
+
+void NoteRefusal(const std::string& method, const json& diagnostic,
+                 const std::string& message) {
+  // A batch stopped by a call: that call was counted as it failed.
+  if (method == "batch" && diagnostic.is_object() &&
+      diagnostic.value("code", json()) == "batch_failed")
+    return;
+  remote::refusals::Note(method.empty() ? remote::refusals::kNoMethod
+                         : FindMethod(method) != nullptr
+                             ? std::string_view(method)
+                             : remote::refusals::kUnknownMethod,
+                         diagnostic, message);
 }
 
 namespace remote {
