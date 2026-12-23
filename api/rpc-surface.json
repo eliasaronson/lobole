@@ -292,6 +292,7 @@
   "project_changed_on_disk": [],
   "project_geometry": ["element", "feature_id", "kind", "sketch_id"],
   "project_section": ["bodies", "detail", "fit", "sketch_id", "tolerance_mm"],
+  "propose_route": ["budget_s", "max_vias", "routes"],
   "pull": ["remote"],
   "push": ["remote"],
   "push_assembly_cut": ["all_placements", "expect_revision", "id", "targets"],

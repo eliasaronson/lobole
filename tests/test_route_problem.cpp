@@ -119,7 +119,8 @@ void MakeYard(Yard& y) {
 route::Problem Read(Yard& y, const std::vector<uint64_t>& ids) {
   ui::RouteProblemRead read;
   std::string why;
-  const bool ok = read.Read(y.state, ids, 0.0, &why);
+  const bool ok =
+      read.Read(y.state, ids, [](const auto&) { return 0.0; }, &why);
   INFO(why);
   REQUIRE(ok);
   return read.Finish();

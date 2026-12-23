@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"import_project"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"check_model"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"`, `"route_problem"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"import_project"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"check_model"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"`, `"route_problem"`, `"route_propose"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -137,6 +137,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `clip_route` | nothing: the clips are placed only once every site is found; the waiting `clip_route` is refused saying so, and Place clips leaves the sites as they were | `clip_route finds its sites off the frame and places them as its handler does` |
 | `route_edit` | nothing: the edit is made only when its routes and openings are solved; the waiting call is refused saying so, and a Routes panel or Opening tool edit is not made | `a route edit is solved off the frame and lands as it is made in place` |
 | `route_problem` | nothing: no folder is written, no run answered; the waiting `export_route_problem` or `solve_route_problem` is refused saying so | `route_problem_smoke.py::main` |
+| `route_propose` | nothing: a path judged on some of its tries is not the best of them; the waiting `propose_route` is refused saying so | `route_propose_smoke.py::main` |
 
 ## A landing that was overtaken
 

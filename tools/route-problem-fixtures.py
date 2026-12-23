@@ -2,15 +2,14 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Write the routing problems the performance harness solves
+"""Write the routing problem the performance harness solves
 (tests/fixtures/route_problems/, docs/performance/README.md#the-workloads).
 
-Each is a scene made here, exported by the app's own export_route_problem:
-
-- pegs: eight hoses, each past a peg that stands in its straight way, and a
-  ninth across the last of them, held off it.
-- wall: a hose whose straight way a wall closes, with one hole off to the
-  side: what propose_route is timed on (the solve alone does not clear it).
+pegs, a scene made here, exported by the app's own export_route_problem:
+eight hoses, each past a peg that stands in its straight way, and a ninth
+across the last of them, held off it. The other scene, wall, is what
+propose_route is timed and tested on (tests/route_propose_smoke.py): a hose
+whose straight way a wall closes, with one hole off to the side.
 
 Run again after a change to the problem's file format, or to the scenes.
 
@@ -96,16 +95,13 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     with launch(args.binary) as app:
-        for name, build, margin in (("pegs", pegs, 0.0),
-                                    ("wall", wall, 600.0)):
-            ids = build(app.client)
-            folder = os.path.join(args.out, name)
-            got = app.client.call("export_route_problem", routes=ids,
-                                  path=folder, margin_mm=margin)
-            size = sum(os.path.getsize(os.path.join(folder, f))
-                       for f in os.listdir(folder))
-            print(f"{name}: {len(ids)} routes, {got['bodies']} bodies, "
-                  f"{size / 1024:.0f} kB")
+        ids = pegs(app.client)
+        folder = os.path.join(args.out, "pegs")
+        got = app.client.call("export_route_problem", routes=ids, path=folder)
+        size = sum(os.path.getsize(os.path.join(folder, f))
+                   for f in os.listdir(folder))
+        print(f"pegs: {len(ids)} routes, {got['bodies']} bodies, "
+              f"{size / 1024:.0f} kB")
 
 
 if __name__ == "__main__":

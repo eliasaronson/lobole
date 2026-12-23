@@ -761,6 +761,72 @@ region, and a solve only where one moved. With a run before it in reach,
 a steered solve's field holds a few more leaves, each a polyline distance
 (boxes over every 16 samples, then the segments).
 
+### A proposed path
+
+The solve steers a run within twice its bend radius; past a wall or round a
+block it needs via points. `propose_route {routes}` (`Route.propose()` in the
+SDK) looks for them: for each route's stops, clearance and minimum bend
+radius it answers `nodes`, which `set_route` takes as they are. It changes
+nothing, and it is no part of any solve: accepting is the one, undoable edit,
+and a run stays a function of what is saved (`src/core/RoutePropose.h`).
+
+**What it answers** is judged by the route's own solve, never by the search:
+`run` is the length, the tightest bend and the checks `set_route` will give,
+`without_vias` the same through the stops alone. `status` is `clear`;
+`tight`, the best found, with `run.tight` saying which check, what body,
+where and by how much; or `no_path`, with `blocked` naming the body that
+closes the way between two stops, the gap there and the gap it needs.
+`stopped` names the bound that ended the search, if one did. `crowds` names
+the routes solved after it that its run comes nearer than the two keep: they
+yield when it is accepted, so look at them again (or propose them together).
+
+**How it searches** (`src/core/RoutePropose.cpp`):
+
+1. The solve through the stops alone. Clear: no vias are proposed.
+2. Between two stops, the cheapest way over a grid of cells (a third of the
+   minimum bend radius, no wider than the room the tube needs, coarser where
+   the space is large), measured by the route's own distance field only
+   where the search goes. A state is a cell and a heading, so a turn costs,
+   more the tighter it is, and a stop is left along its axis. A closed way is
+   looked at once more in cells of half the size.
+3. The path cut down to a few vias, hard and soft, several ways; each set is
+   solved. The best is kept by the worst it violates, then by its number of
+   vias, then its length; vias are moved and added where it stays tight, and
+   any it is clear without is dropped. With `fixed_length_mm` the vias are
+   also tried about the path, for a cable that must spend its length.
+4. Several routes: each alone, then the places two paths want are made
+   dearer and only those routes searched again; after the solves, one that is
+   still tight has its neighbours yield to the run it would have without
+   them. The best round of four is kept. Those named in `bundled_with` may
+   lie together.
+
+Every step is counted, not timed, so equal inputs give an equal proposal on
+any machine; only `budget_s` is a clock, and an answer it cut says so. It
+runs as the `route_propose` job on a worker, on the one progress bar, and a
+cancel answers nothing.
+
+**Refused by name**: a hard line (its vias are its bends), a branched route
+(where a loom branches is not chosen here), a mirrored one (its partner's to
+change), one that states no `clearance_mm`.
+
+**What it is worth**, on the 16 hoses and cables of generators/fs_ev that
+have via points placed by hand, those taken out: the solve alone holds
+clearance and bend radius on 6, the points placed by hand on all 16, and the
+proposal on all 16, with 14 vias against the 32 by hand, each run between
+8 % shorter and 5 % longer than the hand-laid one. One at a time they took 0.0-29 s; all together 69 s among 4186
+bodies. `tests/test_route_measure.cpp` measures it on any project.
+
+**What it does not know.** It judges where the parts stand, not over a
+motion: check a route on moving parts with
+[a study](#over-a-motion) after accepting. A stop's own part is not measured
+by the solve, so a run may pass through it; the search charges for that, and
+the solve does not. It proposes no clips.
+
+In the GUI there is no button. One would need the call on the `clearance`
+row that fails, the proposed runs drawn beside the present ones (the live
+solve's preview line does that) and an Accept that makes the one `set_route`
+edit.
+
 ### Over a motion
 
 `route_report {study}` reads a motion study's stored run (current, every
@@ -1750,7 +1816,8 @@ negative clearance, and an allowance with both or neither of `part` and
 `clip_route` ([clip sites](#clip-sites)), `add_opening`, `set_opening`,
 `remove_opening` and `list_openings` ([openings](#openings)),
 `export_route_problem` and `solve_route_problem`
-([a problem as a file](#a-problem-as-a-file))
+([a problem as a file](#a-problem-as-a-file)), `propose_route`
+([a proposed path](#a-proposed-path))
 (`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
 sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
@@ -2059,6 +2126,11 @@ panel `src/ui/RoutePanel.cpp`).
   length was taken in. Per-configuration route geometry (a part
   configuration per assembly configuration) waits for a model that needs
   it.
+- **Two bodies in one hose's way can leave it unsteered.** A steering point
+  is kept only when the branch's worst place gets better, so a run that two
+  bodies block as badly, one from each side, is not moved off either: a
+  600 mm hose between two pegs stays straight through both, its `clearance`
+  row failing. [`propose_route`](#a-proposed-path) finds its via.
 - **No sag.** The flexible shape has no gravity, so the clearance below a
   long slack hose is optimistic; its clearance row says so ("without
   sag") rather than read as a plain pass.
@@ -2138,6 +2210,11 @@ trim adds its mm; every bad allowance refused by the loader and the rule.
 the assembly has, with a run kept clear of and one that yields; a solve past
 its region, a folder of something else and a damaged one are refused; an
 export cancelled writes nothing.
+`tests/test_route_propose.cpp` (`[route_propose]`) and
+`tests/route_propose_smoke.py`: through a wall's one hole, round a block, no
+way at all, two hoses that want one gap; every "clear" asked again of the
+solve through the nodes proposed; the same answer twice, none when cancelled,
+each bound said; accepting is one undo step and gives the run judged.
 `tests/test_route_sites.cpp` (`[route_sites]`): a hose 20 mm over a 1 m
 plate gets three seated supports at 250 and two at 400, the spans within
 the spacing, stood off by what the clip does not reach, refused nearer

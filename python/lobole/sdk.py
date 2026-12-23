@@ -4808,6 +4808,21 @@ class Route(dict):
             kw["spacer"] = dict(spacer)
         return self._asm.app.route_clip_sites(**kw)
 
+    def propose(self, *others, max_vias=None, budget_s=None
+                ) -> dict[str, Any]:
+        """Via points that lead it clear of what is in its way
+        (propose_route, docs/assemblies/routing.md#a-proposed-path), with
+        `others` (routes, names or ids) together when given. Changes
+        nothing: each row's `nodes`, passed to set_route, accepts it."""
+        self._asm.activate()
+        kw: dict[str, Any] = {"routes": [self["id"]] + [
+            o["id"] if isinstance(o, Route) else o for o in others]}
+        if max_vias is not None:
+            kw["max_vias"] = int(max_vias)
+        if budget_s is not None:
+            kw["budget_s"] = float(budget_s)
+        return self._asm.app.propose_route(**kw)
+
     def clip(self, clip, on=None, sites=None, spacing_mm=None,
              keep_clear=None, max_stand_off_mm=None, spacer=None,
              fasten=None, study=None, dry_run=False) -> "Route":

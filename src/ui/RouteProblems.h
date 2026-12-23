@@ -10,6 +10,7 @@
 #include "core/RouteProblem.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,10 +26,12 @@ class RouteProblemRead {
 public:
   // `routes` (ids; every one of the active assembly, solvable where the
   // parts stand) with every body their solves read and every one within
-  // `marginMm` of the box round each route's nodes, and the assembly's
+  // `marginMm` (the most any of them answers) of the box round each route's
+  // nodes, and the assembly's
   // other routes' runs near. False with `why`.
   bool Read(AppState& state, const std::vector<uint64_t>& routes,
-            double marginMm, std::string* why);
+            const std::function<double(const route::ProblemRoute&)>& marginMm,
+            std::string* why);
   route::Problem Finish();
 
 private:

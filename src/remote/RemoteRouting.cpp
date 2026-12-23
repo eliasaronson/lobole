@@ -15,6 +15,7 @@
 #include "core/Parallel.h"
 #include "core/Route.h"
 #include "core/RouteMotion.h"
+#include "core/RoutePropose.h"
 #include "core/RouteSites.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
@@ -199,6 +200,27 @@ static constexpr MethodDoc RoutingMethods[] = {
      "exported run's when it is the same to the last bit), and `solve_ms`, "
      "the solve's time without the file's read.",
      "path:string", Deferrable | ReadOnly, Returns<RouteProblemSolved>()},
+    {"propose_route",
+     "Via points that lead `routes` (hoses and cables that state a "
+     "clearance_mm; ids or names) of the active assembly clear of what is in "
+     "their way (docs/assemblies/routing.md#a-proposed-path). Changes "
+     "nothing: a route's `nodes`, passed to set_route, is the edit that "
+     "accepts it (several: set_route calls in one batch). Each route's stops "
+     "stand and its vias are left out; the space between is searched, the "
+     "path cut to as few vias as do, and each try solved as set_route would, "
+     "so `run` is what accepting gives: `clear`, length_mm, min_radius_mm, "
+     "checks, and `tight` where it falls short. `without_vias` is the same "
+     "through the stops alone. `status`: clear; tight (the best found, not "
+     "clear); no_path (the way between two stops is closed: `blocked` "
+     "[{from, to, body, at_mm, gap_mm, need_mm}]). Routes asked together "
+     "keep clear of one another. `crowds` names routes solved after it that "
+     "it comes nearer than they keep: they yield when it is accepted. "
+     "`max_vias` between two stops (unset: 6). Judged where the parts stand, "
+     "not over a motion. Stops at a bound of work, and after `budget_s` "
+     "(unset: 300), with the best it has and `stopped` saying which. A hard "
+     "line, a branched route and a mirrored one are refused.",
+     "routes:any[], max_vias?:int>0, budget_s?:number>0", Deferrable | ReadOnly,
+     Returns<RouteProposals>()},
     {"insert_route_node",
      "Insert a node into route `route` (id or name): `node` in add_route's "
      "node form ({stop: ...} or {via: ...}, name?), after the node whose id "
@@ -2505,58 +2527,73 @@ RouteProblemRun ProblemRunOf(const Route& r, const route::Solved* s,
   return j;
 }
 
-// What a job works out, off the frame: its answer. Null once cancelled.
-using RouteWork =
-    std::function<json(const std::atomic<bool>*, std::atomic<double>*)>;
+// What a job works out, off the frame: its answer. None once cancelled.
+template <class T>
+using RouteWork = std::function<std::optional<T>(const std::atomic<bool>*,
+                                                 std::atomic<double>*)>;
+
+// `routes`: one or more, each once.
+std::vector<uint64_t> RouteIdsArg(const AssemblyDocument& a, const json& list,
+                                  const std::string& what) {
+  if (!list.is_array() || list.empty())
+    throw std::runtime_error(what + ": `routes` names one route or more, by "
+                                    "id or name");
+  std::vector<uint64_t> ids;
+  for (const json& v : list) {
+    const Route& r = RouteArg(a, v);
+    if (std::find(ids.begin(), ids.end(), r.id) != ids.end())
+      throw std::runtime_error(what + ": route '" + r.name +
+                               "' is named twice");
+    ids.push_back(r.id);
+  }
+  return ids;
+}
 
 // export_route_problem, read off the documents and checked; the work meshes
 // the bodies and writes the folder.
-RouteWork ReadProblemExport(ui::AppState& state, const RpcParams& p) {
+RouteWork<RouteProblemExport> ReadProblemExport(ui::AppState& state,
+                                                const RpcParams& p) {
   const AssemblyDocument& a = ActiveAssembly(state);
   const json& list = p.at("routes");
   const auto path = p.at("path").get<std::string>();
   const double margin = p.value("margin_mm", 0.0);
   if (!(margin >= 0.0))
     throw std::runtime_error("export_route_problem: margin_mm is 0 or more");
-  if (!list.is_array() || list.empty())
-    throw std::runtime_error("export_route_problem: `routes` names one route "
-                             "or more, by id or name");
   if (path.empty())
     throw std::runtime_error("export_route_problem: `path` is a folder");
-  std::vector<uint64_t> ids;
+  const std::vector<uint64_t> ids =
+      RouteIdsArg(a, list, "export_route_problem");
   RouteProblemExport out;
   out.path = path;
-  for (const json& v : list) {
-    const Route& r = RouteArg(a, v);
-    if (std::find(ids.begin(), ids.end(), r.id) != ids.end())
-      throw std::runtime_error("export_route_problem: route '" + r.name +
-                               "' is named twice");
-    ids.push_back(r.id);
+  for (const uint64_t id : ids) {
+    const Route& r = *a.FindRouteById(id);
     out.routes.push_back(ProblemRunOf(
         r, r.solved.get(), r.error.empty() ? "it has no run" : r.error));
   }
   auto read = std::make_shared<ui::RouteProblemRead>();
   std::string why;
-  if (!read->Read(state, ids, margin, &why))
+  if (!read->Read(state, ids, [&](const auto&) { return margin; }, &why))
     throw std::runtime_error("export_route_problem: " + why);
-  return [read, out, path](const std::atomic<bool>* cancel,
-                           std::atomic<double>*) mutable -> json {
-    const route::Problem problem = read->Finish();
-    if (cancel != nullptr && cancel->load())
-      return {};
-    std::string error;
-    if (!DocumentIO::WriteRouteProblem(problem, path, &error))
-      throw std::runtime_error(error);
-    out.bodies = problem.bodies.size();
-    out.other_routes = problem.others.size();
-    return Answer(out);
-  };
+  return
+      [read, out, path](
+          const std::atomic<bool>* cancel,
+          std::atomic<double>*) mutable -> std::optional<RouteProblemExport> {
+        const route::Problem problem = read->Finish();
+        if (cancel != nullptr && cancel->load())
+          return std::nullopt;
+        std::string error;
+        if (!DocumentIO::WriteRouteProblem(problem, path, &error))
+          throw std::runtime_error(error);
+        out.bodies = problem.bodies.size();
+        out.other_routes = problem.others.size();
+        return out;
+      };
 }
 
-RouteWork ReadProblemSolve(const RpcParams& p) {
+RouteWork<RouteProblemSolved> ReadProblemSolve(const RpcParams& p) {
   const auto path = p.at("path").get<std::string>();
-  return [path](const std::atomic<bool>* cancel,
-                std::atomic<double>* fraction) -> json {
+  return [path](const std::atomic<bool>* cancel, std::atomic<double>* fraction)
+             -> std::optional<RouteProblemSolved> {
     route::Problem problem;
     std::string error;
     if (!DocumentIO::ReadRouteProblem(path, problem, &error))
@@ -2582,23 +2619,155 @@ RouteWork ReadProblemSolve(const RpcParams& p) {
     for (size_t i = 0; i < solved.size(); i++)
       out.routes.push_back(
           ProblemRunOf(problem.routes[i].route, solved[i].get(), why[i]));
-    return Answer(out);
+    return out;
   };
 }
 
-// The calls whose whole answer is worked out by a RouteWork: the kind of
-// their job, "" for another's.
-std::string RouteWorkKind(const std::string& m) {
-  if (m == "export_route_problem" || m == "solve_route_problem")
-    return "route_problem";
-  return {};
+RouteTriedRun TriedRunOf(const route::ProposedRun& r) {
+  RouteTriedRun j;
+  j.clear = r.clear;
+  if (!r.run) {
+    j.error = r.why;
+    return j;
+  }
+  j.length_mm = r.run->lengthMm;
+  j.min_radius_mm = r.run->minRadiusMm;
+  j.checks.emplace();
+  for (const route::Check& c : r.run->checks)
+    j.checks->push_back(CheckOf(c));
+  for (const route::ProposedRun::Tight& t : r.tight) {
+    RouteTight x{t.what, std::nullopt, t.valueMm, t.limitMm, Xyz(t.at)};
+    if (!t.body.empty())
+      x.body = t.body;
+    j.tight.push_back(std::move(x));
+  }
+  return j;
 }
-RouteWork ReadRouteWork(ui::AppState& state, const std::string& m,
-                        const RpcParams& p, std::string* label) {
-  *label = m == "export_route_problem" ? "Writing a routing problem"
-                                       : "Solving a routing problem";
-  return m == "export_route_problem" ? ReadProblemExport(state, p)
-                                     : ReadProblemSolve(p);
+
+RouteNodeRef NodeRefOf(const RouteNode& n) {
+  RouteNodeRef j;
+  if (!n.name.empty())
+    j.name = n.name;
+  std::optional<std::vector<uint64_t>> inner;
+  if (!n.at.innerPath.empty())
+    inner = n.at.innerPath;
+  if (n.kind == RouteNodeKind::Stop) {
+    j.stop = RouteStopRef{n.at.occurrenceId, inner, n.at.anchor.frameId,
+                          std::nullopt, std::nullopt};
+    if (n.swivelDeg > 0.0)
+      j.stop->swivel_deg = n.swivelDeg;
+    if (!n.about.empty())
+      j.stop->about = n.about;
+  } else {
+    j.via = RouteViaRef{n.at.occurrenceId, inner, Xyz(n.pointMm), std::nullopt};
+    if (n.radiusMm > 0.0)
+      j.via->radius_mm = n.radiusMm;
+  }
+  return j;
+}
+
+RouteWork<RouteProposals> ReadPropose(ui::AppState& state, const RpcParams& p) {
+  const AssemblyDocument& a = ActiveAssembly(state);
+  const json& list = p.at("routes");
+  route::ProposeLimits limits;
+  if (p.contains("max_vias")) {
+    limits.vias = IntParam(p.at("max_vias"), "max_vias", 1);
+  }
+  if (p.contains("budget_s")) {
+    limits.seconds = p.at("budget_s").get<double>();
+    if (!(limits.seconds > 0.0 && std::isfinite(limits.seconds)))
+      throw std::runtime_error("propose_route: budget_s is above 0");
+  }
+  const std::vector<uint64_t> ids = RouteIdsArg(a, list, "propose_route");
+  for (const uint64_t id : ids)
+    if (const std::string why = route::ProposeRefusal(*a.FindRouteById(id));
+        !why.empty())
+      throw std::runtime_error("propose_route: " + why);
+  auto read = std::make_shared<ui::RouteProblemRead>();
+  std::string why;
+  if (!read->Read(state, ids, route::ProposeMarginMm, &why))
+    throw std::runtime_error("propose_route: " + why);
+  return [read, limits](
+             const std::atomic<bool>* cancel,
+             std::atomic<double>* fraction) -> std::optional<RouteProposals> {
+    const route::Problem problem = read->Finish();
+    const std::vector<route::Proposal> got =
+        route::ProposePaths(problem, limits, cancel, fraction);
+    if (got.empty())
+      return {};
+    RouteProposals out;
+    for (size_t i = 0; i < got.size(); i++) {
+      const route::Proposal& g = got[i];
+      const Route& r = problem.routes[i].route;
+      RouteProposalRow j;
+      j.route = r.id;
+      j.name = r.name;
+      j.status = g.status;
+      for (size_t k = 0; k < g.nodes.size(); k++) {
+        j.nodes.push_back(NodeRefOf(g.nodes[k]));
+        if (g.nodes[k].kind == RouteNodeKind::Via)
+          j.vias_at_mm.push_back(Xyz(g.at[k]));
+      }
+      j.vias_now = static_cast<size_t>(
+          std::count_if(r.nodes.begin(), r.nodes.end(), [](const RouteNode& n) {
+            return n.kind == RouteNodeKind::Via;
+          }));
+      j.run = TriedRunOf(g.best);
+      j.without_vias = TriedRunOf(g.local);
+      for (const route::Proposal::Block& b : g.blocked)
+        j.blocked.push_back(
+            {b.from, b.to, b.body, Xyz(b.at), b.gapMm, b.needMm});
+      j.crowds = g.crowds;
+      j.cell_mm = g.cellMm;
+      j.solves = g.solves;
+      if (!g.stopped.empty())
+        j.stopped = g.stopped;
+      out.routes.push_back(std::move(j));
+    }
+    return out;
+  };
+}
+
+constexpr const char* kProblemKind = "route_problem";
+constexpr const char* kProposeKind = "route_propose";
+
+// The calls whose whole answer is worked out by a RouteWork, on a job of
+// this kind.
+using WorkAnswer =
+    std::function<json(const std::atomic<bool>*, std::atomic<double>*)>;
+struct RouteWorkRow {
+  const char* kind;
+  const char* label;
+  // the call read and checked: what answers it, a null once cancelled
+  WorkAnswer (*read)(ui::AppState& state, const RpcParams& p);
+};
+template <class T> WorkAnswer Answering(RouteWork<T> work) {
+  return [work = std::move(work)](const std::atomic<bool>* cancel,
+                                  std::atomic<double>* fraction) {
+    const std::optional<T> out = work(cancel, fraction);
+    return out ? Answer(*out) : json();
+  };
+}
+const RouteWorkRow* RouteWorkOf(const std::string& m) {
+  static const std::map<std::string, RouteWorkRow> rows{
+      {"export_route_problem",
+       {kProblemKind, "Writing a routing problem",
+        [](ui::AppState& s, const RpcParams& p) {
+          return Answering(ReadProblemExport(s, p));
+        }}},
+      {"solve_route_problem",
+       {kProblemKind, "Solving a routing problem",
+        [](ui::AppState&, const RpcParams& p) {
+          return Answering(ReadProblemSolve(p));
+        }}},
+      {"propose_route",
+       {kProposeKind, "Looking for a clear path",
+        [](ui::AppState& s, const RpcParams& p) {
+          return Answering(ReadPropose(s, p));
+        }}},
+  };
+  const auto it = rows.find(m);
+  return it == rows.end() ? nullptr : &it->second;
 }
 
 // A route_report or route_clip_sites parked on its job: answered when it
@@ -2855,12 +3024,11 @@ void StartRouteReport(ui::AppState& state, std::shared_ptr<ReportWork> work,
   ui::StartBackgroundJob(state, std::move(bg));
 }
 
-void StartRouteWork(ui::AppState& state, const std::string& kind,
-                    const std::string& label, RouteWork work,
-                    std::shared_ptr<RouteWait::Run> run) {
+void StartRouteWork(ui::AppState& state, const RouteWorkRow& row,
+                    WorkAnswer work, std::shared_ptr<RouteWait::Run> run) {
   auto bg = std::make_unique<ui::BackgroundJob>();
-  bg->kind = kind;
-  bg->label = label;
+  bg->kind = row.kind;
+  bg->label = row.label;
   bg->cancellable = true;
   bg->owner = state.rpcConnection;
   ui::BackgroundJob* raw = bg.get();
@@ -2914,15 +3082,14 @@ std::unique_ptr<Parking> ParkClipRoute(ui::AppState& state,
 std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
                                             const std::string& m,
                                             const RpcParams& p) {
-  if (const std::string kind = RouteWorkKind(m); !kind.empty()) {
+  if (const RouteWorkRow* row = RouteWorkOf(m)) {
     try {
       auto run = std::make_shared<RouteWait::Run>();
       run->method = m;
-      std::string label;
-      RouteWork work = ReadRouteWork(state, m, p, &label);
+      WorkAnswer work = row->read(state, p);
       if (!p.UnknownKeys().empty())
         return nullptr;
-      StartRouteWork(state, kind, label, std::move(work), run);
+      StartRouteWork(state, *row, std::move(work), run);
       return std::make_unique<RouteWait>(std::move(run));
     } catch (...) {
       return nullptr; // the handler refuses it, in its own words
@@ -2974,9 +3141,18 @@ namespace {
 
 std::optional<json> HandleRoutingBody(ui::AppState& state, const std::string& m,
                                       const RpcParams& p) {
-  if (!RouteWorkKind(m).empty()) {
-    std::string label;
-    return ReadRouteWork(state, m, p, &label)(nullptr, nullptr);
+  if (m == "export_route_problem") {
+    const RouteProblemExport out =
+        *ReadProblemExport(state, p)(nullptr, nullptr);
+    return Answer(out);
+  }
+  if (m == "solve_route_problem") {
+    const RouteProblemSolved out = *ReadProblemSolve(p)(nullptr, nullptr);
+    return Answer(out);
+  }
+  if (m == "propose_route") {
+    const RouteProposals out = *ReadPropose(state, p)(nullptr, nullptr);
+    return Answer(out);
   }
   if (m == "list_route_types") {
     std::optional<std::string> kind;

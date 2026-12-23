@@ -261,6 +261,91 @@ struct RouteProblemSolved {
 };
 LOBOLE_RESULT(RouteProblemSolved, path, bodies, other_routes, solve_ms, routes)
 
+// --- propose_route ---------------------------------------------------------
+
+// A node as add_route and set_route take one.
+struct RouteStopRef {
+  uint64_t occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+  uint64_t frame;
+  std::optional<double> swivel_deg;
+  std::optional<std::string> about;
+};
+LOBOLE_RESULT(RouteStopRef, occurrence, inner_path, frame, swivel_deg, about)
+
+struct RouteViaRef {
+  uint64_t occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+  std::array<double, 3> point_mm;
+  std::optional<double> radius_mm;
+};
+LOBOLE_RESULT(RouteViaRef, occurrence, inner_path, point_mm, radius_mm)
+
+struct RouteNodeRef {
+  std::optional<RouteStopRef> stop;
+  std::optional<RouteViaRef> via;
+  std::optional<std::string> name;
+};
+LOBOLE_RESULT(RouteNodeRef, stop, via, name)
+
+// Where a run is nearer or tighter than it states.
+struct RouteTight {
+  std::string check;
+  std::optional<std::string> body;
+  double value_mm;
+  double limit_mm;
+  std::array<double, 3> at_mm;
+};
+LOBOLE_RESULT(RouteTight, check, body, value_mm, limit_mm, at_mm)
+
+// What the route's own solve makes of some nodes.
+struct RouteTriedRun {
+  bool clear;
+  std::optional<double> length_mm;
+  std::optional<double> min_radius_mm;
+  std::optional<std::vector<RouteCheck>> checks;
+  std::vector<RouteTight> tight;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(RouteTriedRun, clear, length_mm, min_radius_mm, checks, tight,
+              error)
+
+// The way between two stops (node ids) is closed: by what, and where.
+struct RouteBlock {
+  uint64_t from;
+  uint64_t to;
+  std::string body;
+  std::array<double, 3> at_mm;
+  double gap_mm;
+  double need_mm;
+};
+LOBOLE_RESULT(RouteBlock, from, to, body, at_mm, gap_mm, need_mm)
+
+struct RouteProposalRow {
+  uint64_t route;
+  std::string name;
+  std::string status;
+  std::vector<RouteNodeRef> nodes;
+  // where the vias proposed are, assembly frame
+  std::vector<std::array<double, 3>> vias_at_mm;
+  size_t vias_now;
+  RouteTriedRun run;
+  RouteTriedRun without_vias;
+  std::vector<RouteBlock> blocked;
+  std::vector<std::string> crowds;
+  double cell_mm;
+  size_t solves;
+  std::optional<std::string> stopped;
+};
+LOBOLE_RESULT(RouteProposalRow, route, name, status, nodes, vias_at_mm,
+              vias_now, run, without_vias, blocked, crowds, cell_mm, solves,
+              stopped)
+
+struct RouteProposals {
+  std::vector<RouteProposalRow> routes;
+};
+LOBOLE_RESULT(RouteProposals, routes)
+
 struct RouteRemoved {
   uint64_t removed;
 };

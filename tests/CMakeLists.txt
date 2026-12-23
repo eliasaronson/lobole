@@ -48,6 +48,8 @@ add_executable(designer_tests
     test_warm_memos.cpp
     test_route_field.cpp
     test_route_problem.cpp
+    test_route_propose.cpp
+    test_route_measure.cpp
     test_opening.cpp
     test_route_motion.cpp
     test_route_pair.cpp
@@ -1385,6 +1387,12 @@ add_test(NAME route_problem_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_problem_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_problem_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 120)
+
+add_test(NAME route_propose_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_propose_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_propose_smoke PROPERTIES LABELS "route"
                      TIMEOUT 120)
 
 add_test(NAME route_mirror_smoke

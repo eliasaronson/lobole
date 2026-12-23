@@ -843,7 +843,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "add_route, set_route, insert_route_node, clip_route, the Routes "
      "panel's -- made once it lands; cancelled, it is not made), "
      "`route_problem` (an export_route_problem or a solve_route_problem; "
-     "cancelled, nothing is written or answered). Empty "
+     "cancelled, nothing is written or answered), `route_propose` (a "
+     "propose_route; cancelled, nothing is proposed). Empty "
      "when nothing is running. Not the CAM job document -- that is "
      "list_job_parts.",
      "", remote::ReadOnly | remote::BuildAware,

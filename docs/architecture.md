@@ -463,7 +463,9 @@ operations](ui/long-operations.md#the-attachment-check)); a
 first ([long
 operations](ui/long-operations.md#nearest-approach-over-a-motion)); a
 `route_report` or `route_clip_sites`, on its job, and a `clip_route`, on the
-job that finds its sites, whose handler then places them ([routing](assemblies/routing.md#answers-off-the-frame)); a
+job that finds its sites, whose handler then places them ([routing](assemblies/routing.md#answers-off-the-frame)); an
+`export_route_problem`, `solve_route_problem` or `propose_route`, on the job
+that works its whole answer out; a
 `set_display_pose {routes: "solved"}`, on the solves of the routes it
 moved, the pose shown at once
 ([assemblies](assemblies/README.md#routes-at-a-display-pose)); a synchronous

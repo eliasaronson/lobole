@@ -1002,18 +1002,28 @@ bool AnyRoutesPending(AppState& state) {
 }
 
 bool ReadsRoutes(const std::string& method) {
-  static const std::set<std::string> kMethods = {
-      "add_route",           "set_route",
-      "set_route_wires",     "remove_route",
-      "list_routes",         "route_report",
-      "insert_route_node",   "export_route_cut_list",
-      "get_state",           "bom",
-      "export_bom",          "check_requirements",
-      "render_sheet",        "export_drawing",
-      "route_clip_sites",    "clip_route",
-      "add_opening",         "set_opening",
-      "remove_opening",      "list_openings",
-      "export_route_problem"};
+  static const std::set<std::string> kMethods = {"add_route",
+                                                 "set_route",
+                                                 "set_route_wires",
+                                                 "remove_route",
+                                                 "list_routes",
+                                                 "route_report",
+                                                 "insert_route_node",
+                                                 "export_route_cut_list",
+                                                 "get_state",
+                                                 "bom",
+                                                 "export_bom",
+                                                 "check_requirements",
+                                                 "render_sheet",
+                                                 "export_drawing",
+                                                 "route_clip_sites",
+                                                 "clip_route",
+                                                 "add_opening",
+                                                 "set_opening",
+                                                 "remove_opening",
+                                                 "list_openings",
+                                                 "export_route_problem",
+                                                 "propose_route"};
   return kMethods.contains(method);
 }
 

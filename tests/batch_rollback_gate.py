@@ -135,6 +135,7 @@ FILE_READS = {
                     "neither",
     "menu_click": "a menu path, and a UI action, which a batch refuses",
     "menu_items": "a menu path, and a UI action, which a batch refuses",
+    "solve_route_problem": "reads the folder export_route_problem wrote",
 }
 
 # A method whose sink is not what it looks like, with the reason.

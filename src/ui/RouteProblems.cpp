@@ -11,8 +11,10 @@
 
 namespace ui {
 
-bool RouteProblemRead::Read(AppState& state, const std::vector<uint64_t>& ids,
-                            double marginMm, std::string* why) {
+bool RouteProblemRead::Read(
+    AppState& state, const std::vector<uint64_t>& ids,
+    const std::function<double(const route::ProblemRoute&)>& marginMm,
+    std::string* why) {
   const auto refuse = [&](const std::string& text) {
     if (why)
       *why = text;
@@ -62,7 +64,10 @@ bool RouteProblemRead::Read(AppState& state, const std::vector<uint64_t>& ids,
     }
     m_problem.routes.push_back(std::move(pr));
   }
-  m_problem.region = route::ProblemRegion(m_problem.routes, marginMm);
+  double margin = 0.0;
+  for (const route::ProblemRoute& r : m_problem.routes)
+    margin = std::max(margin, marginMm(r));
+  m_problem.region = route::ProblemRegion(m_problem.routes, margin);
   for (const size_t k : route::SolveOrder(a.GetRoutes())) {
     const Route& r = a.GetRoutes()[k];
     if (!r.solved || std::find(ids.begin(), ids.end(), r.id) != ids.end())
