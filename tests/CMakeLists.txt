@@ -305,6 +305,7 @@ add_executable(designer_tests
     test_blend_fit.cpp
     test_size_fit.cpp
     test_blend_threads.cpp
+    test_blend_check.cpp
     test_blend_fit_sweep.cpp
     test_blend_fit_rim.cpp
     test_faceselector.cpp
