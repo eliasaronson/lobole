@@ -591,7 +591,12 @@ jobs:
           # The compile cache is root's home's; builder writes it.
           export CCACHE_DIR="$HOME/.cache/ccache"
           mkdir -p "$CCACHE_DIR" && chown -R builder "$CCACHE_DIR"
-          (cd aur && sudo --preserve-env=CCACHE_DIR -u builder makepkg -s --noconfirm \
+          # Arch builds with debug information, and 3.7 GB of it a push drove
+          # every other job's cache out of the repository's 10 GB, the Mac
+          # dependencies' (an hour and a half to build) among them.
+          sed -i '/^OPTIONS=/s/\([( ]\)debug\b/\1!debug/' /etc/makepkg.conf
+          export CCACHE_MAXSIZE=500M
+          (cd aur && sudo --preserve-env=CCACHE_DIR,CCACHE_MAXSIZE -u builder makepkg -s --noconfirm \
              && sudo -u builder sh -c 'makepkg --printsrcinfo > .SRCINFO')
           pacman -U --noconfirm aur/lobole-*.pkg.tar.zst
           python3 tools/release-smoke.py --port 8437 --version "$version" -- /usr/bin/lobole
